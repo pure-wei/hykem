@@ -1,0 +1,26 @@
+reference: https://www.rfc-editor.org/rfc/rfc10024.html#section-4
+groups:
+  - group: A
+    name: X25519MLKEM768
+    ecdhe: X25519
+    kem: ML-KEM-768
+    order: [mlkem, ecdhe]
+    client_share_bytes: 1216
+    server_share_bytes: 1120
+    shared_secret_bytes: 64
+  - group: B
+    name: SecP256r1MLKEM768
+    ecdhe: secp256r1
+    kem: ML-KEM-768
+    order: [ecdhe, mlkem]
+    client_share_bytes: 1249
+    server_share_bytes: 1153
+    shared_secret_bytes: 64
+  - group: C
+    name: SecP384r1MLKEM1024
+    ecdhe: secp384r1
+    kem: ML-KEM-1024
+    order: [ecdhe, mlkem]
+    client_share_bytes: 1665
+    server_share_bytes: 1665
+    shared_secret_bytes: 80

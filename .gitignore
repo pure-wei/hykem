@@ -1,0 +1,8 @@
+/.conda/
+/.venv_hykem/
+/build*/
+/third_party/
+/configs/certs/
+__pycache__/
+.pytest_cache/
+*.py[cod]

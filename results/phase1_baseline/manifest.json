@@ -1,0 +1,85 @@
+{
+  "mode": "quick",
+  "groups": [
+    "X25519MLKEM768",
+    "SecP256r1MLKEM768",
+    "SecP384r1MLKEM1024"
+  ],
+  "config": {
+    "rounds": 7,
+    "cipher_suite": "TLS_AES_256_GCM_SHA384",
+    "p99_limit_ms": 20,
+    "request_timeout_ms": 50,
+    "process_timeout_s": 120,
+    "liboqs_reference": true,
+    "full": {
+      "threads": [
+        1,
+        2,
+        4,
+        8
+      ],
+      "batches": [
+        1,
+        8,
+        16,
+        32,
+        64,
+        128
+      ],
+      "requests": 1024,
+      "warmup_batches": 2
+    },
+    "quick": {
+      "threads": [
+        1,
+        2
+      ],
+      "batches": [
+        1,
+        8
+      ],
+      "requests": 32,
+      "warmup_batches": 1
+    }
+  },
+  "physical_cpu_ids": [
+    0,
+    2,
+    4,
+    6,
+    8,
+    10,
+    12,
+    14
+  ],
+  "used_thread_counts": [
+    1,
+    2
+  ],
+  "skipped_thread_counts": [],
+  "openssl_capability_masks": {
+    "openssl_generic": "0:0:0:0:0",
+    "openssl_avx2": ":~0xfffffffffff7fed7:0:0:0"
+  },
+  "observed_openssl_cpu_settings": {
+    "openssl_generic": [
+      "CPUINFO: OPENSSL_ia32cap=0x0000000000000400:0x0000000000000000:0x0000000000000000:0x0000000000000000:0x0000000000000000 env:0:0:0:0:0"
+    ],
+    "openssl_avx2": [
+      "CPUINFO: OPENSSL_ia32cap=0xfed83203078bffff:0x0000000000080128:0x0000000000000000:0x0000000000000000:0x0000000000000000 env::~0xfffffffffff7fed7:0:0:0"
+    ],
+    "liboqs_native": [
+      "CPUINFO: OPENSSL_ia32cap=0xfed83203078bffff:0x00405fc6f1bf07a9:0x0000003000000110:0x0000000000000000:0x0000000000000000"
+    ]
+  },
+  "avx2_available": true,
+  "failed_runs": 0,
+  "profiler": null,
+  "build_dir": "/home/wei/code/password/hykem/build",
+  "cert_dir": "/home/wei/code/password/hykem/configs/certs",
+  "certificate_file_sha256": {
+    "ca.pem": "f8d8f0cc659420e44fc18e19aaefe5ada66a7e0d585b3e780b021ab331d0c1fe",
+    "server.pem": "eb4ca8ce24f86b02ee02b8eb3496491d5058444362dbd8817a3dd44857a7b8a7"
+  }
+}

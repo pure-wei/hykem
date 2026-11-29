@@ -1,0 +1,18 @@
+rounds: 7
+cipher_suite: TLS_AES_256_GCM_SHA384
+p99_limit_ms: 20
+request_timeout_ms: 50
+process_timeout_s: 120
+liboqs_reference: true
+
+full:
+  threads: [1, 2, 4, 8]
+  batches: [1, 8, 16, 32, 64, 128]
+  requests: 1024
+  warmup_batches: 2
+
+quick:
+  threads: [1, 2]
+  batches: [1, 8]
+  requests: 32
+  warmup_batches: 1
