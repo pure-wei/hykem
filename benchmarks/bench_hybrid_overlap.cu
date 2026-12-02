@@ -1,5 +1,6 @@
 #include "bench_common.hpp"
 #include "hykem/gpu_backend.hpp"
+#include "hykem/cpu_workers.hpp"
 
 #include <cuda_profiler_api.h>
 #include <oqs/oqs.h>
@@ -103,6 +104,8 @@ GpuImplementation parse_backend(const std::string& name) {
 
 struct Options {
     std::string config = HYKEM_V1_CONFIG;
+    std::string workers_config = HYKEM_V3_WORKERS;
+    bool phase_events = false;
     std::string output;
     std::optional<unsigned> batch;
     GpuImplementation implementation = GpuImplementation::cuda_baseline;
@@ -114,7 +117,8 @@ Options options(int argc, char** argv) {
     Options result;
     for (int i = 1; i < argc; ++i) {
         const std::string flag = argv[i];
-        if (flag == "--diagnose") result.diagnose = true;
+        if (flag == "--phase-events") result.phase_events = true;
+        else if (flag == "--diagnose") result.diagnose = true;
         else if (flag == "--profile") result.profile = true;
         else if (flag == "--verify") result.verify = true;
         else {
@@ -122,6 +126,7 @@ Options options(int argc, char** argv) {
             const std::string value = argv[i];
             if (flag == "--config") result.config = value;
             else if (flag == "--output") result.output = value;
+            else if (flag == "--workers-config") result.workers_config = value;
             else if (flag == "--batch") result.batch = positive(value);
             else if (flag == "--backend") result.implementation = parse_backend(value);
             else if (flag == "--compare") result.compare = parse_backend(value);
@@ -131,7 +136,9 @@ Options options(int argc, char** argv) {
     if (result.batch && std::find(frozen.begin(), frozen.end(), *result.batch) == frozen.end()) {
         throw std::invalid_argument("--batch must be in the frozen Group A matrix");
     }
-    if ((result.profile && (!result.batch || result.diagnose || result.verify)) ||
+    if ((result.phase_events && (result.diagnose || result.profile || result.verify || result.compare ||
+                                result.implementation != GpuImplementation::cuda_v2)) ||
+        (result.profile && (!result.batch || result.diagnose || result.verify)) ||
         (result.diagnose && (result.verify || result.implementation == GpuImplementation::cupqc_async)) ||
         (result.compare && (*result.compare == result.implementation || result.profile || result.diagnose || result.verify))) {
         throw std::invalid_argument("incompatible profiling or comparison options");
@@ -148,90 +155,6 @@ Options options(int argc, char** argv) {
     return result;
 }
 
-class Workers {
-public:
-    explicit Workers(const std::vector<int>& cpus) {
-        threads_.reserve(cpus.size());
-        try {
-            for (std::size_t i = 0; i < cpus.size(); ++i) {
-                threads_.emplace_back([this, i, cpu = cpus[i]] { worker(i, cpu); });
-            }
-            std::unique_lock<std::mutex> lock(mutex_);
-            cv_.wait(lock, [&] { return ready_ == threads_.size(); });
-            if (error_) std::rethrow_exception(error_);
-        } catch (...) {
-            stop();
-            throw;
-        }
-    }
-    ~Workers() { stop(); }
-
-    std::size_t parallelism(std::size_t count) const { return std::min(count, threads_.size()); }
-
-    template<class Function>
-    void run(std::size_t count, Function task) {
-        if (count == 1 || threads_.size() == 1) {
-            for (std::size_t i = 0; i < count; ++i) task(i);
-            return;
-        }
-        std::unique_lock<std::mutex> lock(mutex_);
-        task_ = std::move(task);
-        count_ = count;
-        active_ = parallelism(count);
-        pending_ = active_;
-        ++generation_;
-        cv_.notify_all();
-        cv_.wait(lock, [&] { return pending_ == 0; });
-        task_ = nullptr;
-        if (auto error = std::exchange(error_, nullptr)) std::rethrow_exception(error);
-    }
-
-private:
-    void worker(std::size_t id, int cpu) {
-        std::exception_ptr pin_error;
-        try { bench::pin_worker(cpu); } catch (...) { pin_error = std::current_exception(); }
-        std::unique_lock<std::mutex> lock(mutex_);
-        if (pin_error) error_ = pin_error;
-        ++ready_;
-        cv_.notify_all();
-        std::size_t seen = 0;
-        while (true) {
-            cv_.wait(lock, [&] { return stop_ || generation_ != seen; });
-            if (stop_) return;
-            seen = generation_;
-            const auto stride = active_;
-            if (id >= stride) continue;
-            const auto count = count_;
-            lock.unlock();
-            std::exception_ptr error;
-            try {
-                for (std::size_t i = id; i < count; i += stride) task_(i);
-            } catch (...) { error = std::current_exception(); }
-            lock.lock();
-            if (error) error_ = error;
-            --pending_;
-            if (pending_ == 0) cv_.notify_all();
-        }
-    }
-
-    void stop() {
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            stop_ = true;
-        }
-        cv_.notify_all();
-        for (auto& thread : threads_) thread.join();
-    }
-
-    std::vector<std::thread> threads_;
-    std::mutex mutex_;
-    std::condition_variable cv_;
-    std::function<void(std::size_t)> task_;
-    std::exception_ptr error_;
-    std::size_t ready_ = 0, pending_ = 0, active_ = 0, count_ = 0, generation_ = 0;
-    bool stop_ = false;
-};
-
 using Shares = std::vector<Bytes>;
 
 Shares make_shares(unsigned count) {
@@ -245,11 +168,13 @@ struct Timing {
     double wall = 0, pre = 0, x = 0, cpu_kem = 0, g = 0, h2d = 0, kernel = 0, d2h = 0;
     double kdf = 0, post = 0, submit = 0, wait = 0, cleanse = 0;
     double validation = 0, pack = 0, reuse_wait = 0, clean_fence = 0;
+    std::array<double, 4> stages{};
+    double x_service = 0, x_dispatch = 0, kernel_outer = 0, graph_front = 0, graph_tail = 0;
 };
 
 double us(std::uint64_t ns) { return static_cast<double>(ns) / 1000; }
 
-Timing run_batch(Path path, Workers& workers, GpuBackend& gpu, std::uint64_t id,
+Timing run_batch(Path path, CpuWorkers& workers, GpuBackend& gpu, std::uint64_t id,
                  const Bytes* shares, unsigned count, GpuImplementation implementation,
                  std::vector<ServerResult>* verified = nullptr) {
     const Timer wall;
@@ -273,6 +198,7 @@ Timing run_batch(Path path, Workers& workers, GpuBackend& gpu, std::uint64_t id,
         for (const auto& t : phases) {
             timing.pre += us(t.pre_ns) / concurrency;
             timing.x += us(t.x_ns) / concurrency;
+            timing.x_service += us(t.x_ns) / concurrency;
             timing.cpu_kem += us(t.kem_ns) / concurrency;
             timing.kdf += us(t.k_ns) / concurrency;
             timing.post += us(t.post_ns) / concurrency;
@@ -310,15 +236,20 @@ Timing run_batch(Path path, Workers& workers, GpuBackend& gpu, std::uint64_t id,
     }
     timing.pre = us(wall.elapsed_ns());
 
+    std::vector<double> x_samples(count);
     const auto x25519 = [&] {
         const Timer phase;
         workers.run(count, [&](std::size_t i) {
+            const Timer active;
             auto& item = items[i];
             auto ecdhe = ecdhe_keygen(group);
             item.ec = ecdhe_derive(group, ecdhe, item.peer.ecdhe);
             item.server_ec = std::move(ecdhe.public_key);
+            x_samples[i] = us(active.elapsed_ns());
         });
         timing.x = us(phase.elapsed_ns());
+        for (const auto sample : x_samples) timing.x_service += sample / workers.parallelism(count);
+        timing.x_dispatch = timing.x - timing.x_service;
     };
     if (path == Path::sync) x25519();
     const Timer submission;
@@ -332,7 +263,11 @@ Timing run_batch(Path path, Workers& workers, GpuBackend& gpu, std::uint64_t id,
     timing.h2d = dev.h2d_us;
     timing.kernel = dev.launch_us;
     timing.d2h = dev.d2h_us;
-    timing.g = dev.h2d_us + dev.launch_us + dev.d2h_us;
+    timing.g = dev.h2d_us + dev.launch_outer_us + dev.d2h_us;
+    timing.kernel_outer = dev.launch_outer_us;
+    timing.graph_front = dev.graph_front_us;
+    timing.graph_tail = dev.graph_tail_us;
+    std::copy_n(dev.stages_us.begin(), timing.stages.size(), timing.stages.begin());
     timing.cleanse = dev.cleanse_us;
     timing.validation = dev.validation_us;
     timing.pack = dev.pack_us + (compact ? timing.pre : 0);
@@ -394,6 +329,11 @@ void summarize(std::ostream& out, Path path, GpuImplementation implementation, u
         for (const auto& t : samples) sum += t.*field;
         return sum / samples.size();
     };
+    const auto stage = [&](std::size_t i) {
+        double total = 0;
+        for (const auto& t : samples) total += t.stages[i];
+        return total / samples.size();
+    };
     std::vector<double> latencies;
     for (const auto& t : samples) latencies.push_back(t.wall);
     std::sort(latencies.begin(), latencies.end());
@@ -408,11 +348,14 @@ void summarize(std::ostream& out, Path path, GpuImplementation implementation, u
         << ',' << mean(&Timing::d2h) << ',' << mean(&Timing::kdf) << ',' << mean(&Timing::post)
         << ',' << mean(&Timing::submit) << ',' << mean(&Timing::wait) << ',' << mean(&Timing::cleanse)
         << ',' << mean(&Timing::validation) << ',' << mean(&Timing::pack) << ',' << mean(&Timing::reuse_wait)
-        << ',' << mean(&Timing::clean_fence) << '\n';
+        << ',' << mean(&Timing::clean_fence) << ',' << mean(&Timing::x_service)
+        << ',' << mean(&Timing::x_dispatch) << ',' << mean(&Timing::kernel_outer)
+        << ',' << mean(&Timing::graph_front) << ',' << mean(&Timing::graph_tail)
+        << ',' << stage(0) << ',' << stage(1) << ',' << stage(2) << ',' << stage(3) << '\n';
 }
 
-void measure(const Options& opts, const Config& config, Workers& workers, std::ostream& out) {
-    GpuBackend base(opts.implementation, config.buckets);
+void measure(const Options& opts, const Config& config, CpuWorkers& workers, std::ostream& out) {
+    GpuBackend base(opts.implementation, config.buckets, opts.phase_events);
     std::unique_ptr<GpuBackend> candidate;
     if (opts.compare) candidate = std::make_unique<GpuBackend>(*opts.compare, config.buckets);
     struct Route { Path path; GpuImplementation implementation; GpuBackend* backend; };
@@ -423,7 +366,7 @@ void measure(const Options& opts, const Config& config, Workers& workers, std::o
     }
     out << "group,path,implementation,batch,cpu_affinity,round,order,batches,round_wall_us,wall_mean_us,"
            "p50_us,p95_us,p99_us,requests_per_s,t_pre_us,t_x_us,t_cpu_kem_us,t_g_us,h2d_us,"
-           "kernel_us,d2h_us,t_k_us,t_post_us,gpu_submit_us,gpu_wait_us,cleanse_us,validation_us,layout_pack_us,reuse_wait_us,clean_fence_us\n";
+           "kernel_us,d2h_us,t_k_us,t_post_us,gpu_submit_us,gpu_wait_us,cleanse_us,validation_us,layout_pack_us,reuse_wait_us,clean_fence_us,x_service_us,x_dispatch_us,kernel_outer_us,graph_front_us,graph_tail_us,hash_us,matrix_gen_us,noise_us,ntt_fused_us\n";
     std::uint64_t id = 0;
     for (const auto batch : config.buckets) {
         if (opts.batch && batch != *opts.batch) continue;
@@ -453,7 +396,7 @@ void measure(const Options& opts, const Config& config, Workers& workers, std::o
     }
 }
 
-void verify(const Options& opts, const Config& config, Workers& workers) {
+void verify(const Options& opts, const Config& config, CpuWorkers& workers) {
     GpuBackend gpu(opts.implementation, config.buckets);
     for (const auto path : paths) {
         for (const unsigned batch : {1u, 17u, 128u}) {
@@ -531,7 +474,7 @@ int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "Options: --config FILE --output CSV --batch N --backend cuda_baseline|cuda_v2|cupqc_async "
-                         "--compare BACKEND --verify --diagnose --profile\n";
+                         "--compare BACKEND --verify --diagnose --profile --phase-events --workers-config FILE\n";
             return 0;
         }
         const auto opts = options(argc, argv);
@@ -549,7 +492,20 @@ int main(int argc, char** argv) {
         auto& out = opts.output.empty() ? std::cout : file;
         if (opts.diagnose || opts.profile) diagnose(opts, config, out);
         else {
-            Workers workers(cpus);
+            std::ifstream work_config(opts.workers_config);
+            std::string line, field, extra;
+            unsigned chunk = 0;
+            bool found = false;
+            while (std::getline(work_config, line)) {
+                std::istringstream row(line.substr(0, line.find('#')));
+                if (!(row >> field)) continue;
+                if (found || field != "cpu_work_chunk" || !(row >> chunk) || chunk > 128 || (row >> extra)) {
+                    throw std::invalid_argument("invalid V3 worker configuration");
+                }
+                found = true;
+            }
+            if (!found) throw std::invalid_argument("missing cpu_work_chunk");
+            CpuWorkers workers(cpus, chunk);
             if (opts.verify) verify(opts, config, workers);
             else measure(opts, config, workers, out);
         }

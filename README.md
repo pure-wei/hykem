@@ -99,3 +99,18 @@ python3 scripts/profile_ncu.py --bench build-v2/bench_hybrid_overlap --backend c
 ```
 
 `cuda_v2` 使用紧凑 SoA、warp Keccak、融合采样和 shared-memory NTT。V1 对照仍可以通过 `--backend cuda_baseline` 运行。将 `--compare cuda_v2` 加到 V1 命令可在同轮对照。布局消融使用 `--backend cuda_v2_soa --compare cuda_v2_aosoa`。冻结矩阵、性能和诊断结果见 [V2 报告](results/v2_sm89_report.md) 与 [kernel ledger](results/kernel_ledger.md)。
+
+## Group A V3
+
+```bash
+cmake -S . -B build-v3 -DCMAKE_CUDA_ARCHITECTURES=89 -DHYKEM_TEST_CUDA=ON
+cmake --build build-v3 --parallel
+ctest --test-dir build-v3 --output-on-failure
+taskset -c 0,2,4,6 build-v3/bench_hybrid_overlap --backend cuda_v2 \
+    --output results/v3_sm89_overlap.csv
+python3 scripts/calibrate_v3_costs.py --arch sm_89 --input results/v3_sm89_overlap.csv \
+    --output configs/cost_model_sm89.yaml
+taskset -c 0,2,4,6 build-v3/bench_open_loop --output results/v3_sm89_open_loop.csv
+```
+
+开放到达使用 [bench_open_loop.conf](configs/bench_open_loop.conf) 控制速率、SLA 和调度参数。调用方可通过 `--model` 载入与 GPU 架构匹配的新代价表，也可通过 `--trace FILE` 导出逐请求计划到达、实收、派发和完成时间。Group A 多连接 BIO 可使用服务端异步 KEM Provider，调度器由同一协调线程推进。 [V3 报告](results/v3_sm89_report.md)

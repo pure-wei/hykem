@@ -1,4 +1,7 @@
 #include "hykem/tls_bio.hpp"
+#include "async_kem_provider.hpp"
+
+#include <openssl/async.h>
 
 #include <openssl/crypto.h>
 #include <openssl/err.h>
@@ -10,6 +13,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <thread>
 
 namespace hykem {
 namespace {
@@ -48,6 +52,15 @@ void set_up_context(SSL_CTX* context, const std::string& group) {
     SSL_CTX_set_session_cache_mode(context, SSL_SESS_CACHE_OFF);
 }
 
+void load_server_identity(SSL_CTX* context, const std::filesystem::path& directory) {
+    require(SSL_CTX_use_certificate_chain_file(context, (directory / "server.pem").c_str()) == 1,
+            "load test server certificate");
+    require(SSL_CTX_use_PrivateKey_file(context, (directory / "server.key").c_str(), SSL_FILETYPE_PEM) == 1,
+            "load test server key");
+    require(SSL_CTX_check_private_key(context) == 1, "match test server key to certificate");
+    require(SSL_CTX_set_num_tickets(context, 0) == 1, "disable TLS session tickets");
+}
+
 using MemoryBio = std::unique_ptr<BIO, decltype(&BIO_free)>;
 
 MemoryBio new_memory_bio() {
@@ -64,7 +77,8 @@ void attach_memory_bios(SSL* ssl) {
     SSL_set_bio(ssl, input.release(), output.release());
 }
 
-bool advance_handshake(SSL* ssl, const char* endpoint) {
+bool advance_handshake(SSL* ssl, const char* endpoint, bool* paused = nullptr) {
+    if (paused) *paused = false;
     if (SSL_is_init_finished(ssl)) {
         return true;
     }
@@ -74,7 +88,11 @@ bool advance_handshake(SSL* ssl, const char* endpoint) {
         return true;
     }
     const int error = SSL_get_error(ssl, result);
-    if (error == SSL_ERROR_WANT_READ) {
+    if (paused && (error == SSL_ERROR_WANT_ASYNC || error == SSL_ERROR_WANT_ASYNC_JOB)) {
+        *paused = true;
+        return false;
+    }
+    if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) {
         return false;
     }
     const long verification = SSL_get_verify_result(ssl);
@@ -175,12 +193,13 @@ TlsHandshakeError::TlsHandshakeError(const std::string& message, int ssl_reason,
 TlsBioContexts::TlsBioContexts(std::string group, const std::string& cert_directory,
                                std::string server_name)
     : group_(std::move(group)), server_name_(std::move(server_name)),
+      cert_directory_(std::filesystem::absolute(cert_directory).string()),
       client_(SSL_CTX_new(TLS_client_method()), SSL_CTX_free),
       server_(SSL_CTX_new(TLS_server_method()), SSL_CTX_free) {
     if (server_name_.empty() || server_name_.find('\0') != std::string::npos) {
         throw std::invalid_argument("TLS certificate hostname must be nonempty and contain no NUL");
     }
-    const std::filesystem::path directory(cert_directory);
+    const std::filesystem::path directory(cert_directory_);
     set_up_context(client_.get(), group_);
     set_up_context(server_.get(), group_);
     SSL_CTX_set_verify(client_.get(), SSL_VERIFY_PEER, nullptr);
@@ -189,18 +208,12 @@ TlsBioContexts::TlsBioContexts(std::string group, const std::string& cert_direct
             "set TLS certificate hostname");
     require(SSL_CTX_load_verify_locations(client_.get(), (directory / "ca.pem").c_str(), nullptr) == 1,
             "load test CA certificate");
-    require(SSL_CTX_use_certificate_chain_file(server_.get(), (directory / "server.pem").c_str()) == 1,
-            "load test server certificate");
-    require(SSL_CTX_use_PrivateKey_file(server_.get(), (directory / "server.key").c_str(),
-                                        SSL_FILETYPE_PEM) == 1,
-            "load test server key");
-    require(SSL_CTX_check_private_key(server_.get()) == 1, "match test server key to certificate");
-    require(SSL_CTX_set_num_tickets(server_.get(), 0) == 1, "disable TLS session tickets");
+    load_server_identity(server_.get(), directory);
 }
 
-TlsBioContexts::Session TlsBioContexts::connect(TlsTamper tamper) const {
+TlsBioContexts::Session TlsBioContexts::create_session(SSL_CTX* server_context) const {
     ERR_clear_error();
-    Session session{{SSL_new(client_.get()), SSL_free}, {SSL_new(server_.get()), SSL_free}};
+    Session session{{SSL_new(client_.get()), SSL_free}, {SSL_new(server_context), SSL_free}};
     SSL* client = session.client.get();
     SSL* server = session.server.get();
     attach_memory_bios(client);
@@ -208,7 +221,13 @@ TlsBioContexts::Session TlsBioContexts::connect(TlsTamper tamper) const {
     SSL_set_connect_state(client);
     SSL_set_accept_state(server);
     require(SSL_set_tlsext_host_name(client, server_name_.c_str()) == 1, "set TLS server name");
+    return session;
+}
 
+TlsBioContexts::Session TlsBioContexts::connect(TlsTamper tamper) const {
+    auto session = create_session(server_.get());
+    SSL* client = session.client.get();
+    SSL* server = session.server.get();
     bool corrupt_record = tamper == TlsTamper::ServerHandshakeRecord;
     for (int step = 0; step < 16; ++step) {
         const bool client_done = advance_handshake(client, "client");
@@ -239,6 +258,94 @@ void TlsBioContexts::check_application_data() const {
     verify_exporters(client, server);
     exchange(client, server, "hykem client message");
     exchange(server, client, "hykem server reply");
+}
+
+TlsConcurrentStats TlsBioContexts::handshake_concurrent(
+    std::size_t connections, std::chrono::microseconds timeout, std::chrono::microseconds poll_interval,
+    TlsKemSubmit submit, std::function<bool()> progress) const {
+    if (connections == 0 || timeout.count() <= 0 || poll_interval.count() <= 0 ||
+        (submit && (!progress || group_ != "X25519MLKEM768" || !ASYNC_is_capable()))) {
+        throw std::invalid_argument("invalid concurrent TLS or Group A provider configuration");
+    }
+    using LibCtx = std::unique_ptr<OSSL_LIB_CTX, decltype(&OSSL_LIB_CTX_free)>;
+    using Provider = std::unique_ptr<OSSL_PROVIDER, decltype(&OSSL_PROVIDER_unload)>;
+    LibCtx library(nullptr, OSSL_LIB_CTX_free);
+    Provider defaults(nullptr, OSSL_PROVIDER_unload), async(nullptr, OSSL_PROVIDER_unload);
+    Context async_server(nullptr, SSL_CTX_free);
+    tls_detail::AsyncProvider* provider = nullptr;
+    if (submit) {
+        library.reset(OSSL_LIB_CTX_new());
+        require(library != nullptr, "allocate isolated TLS server library context");
+        require(OSSL_PROVIDER_add_builtin(library.get(),tls_detail::provider_name,tls_detail::provider_init)==1,
+                "register HyKEM async server provider");
+        defaults.reset(OSSL_PROVIDER_load(library.get(),"default"));
+        async.reset(OSSL_PROVIDER_load(library.get(),tls_detail::provider_name));
+        require(defaults && async, "load TLS server providers");
+        provider = static_cast<tls_detail::AsyncProvider*>(OSSL_PROVIDER_get0_provider_ctx(async.get()));
+        provider->submit = std::move(submit);
+        async_server.reset(SSL_CTX_new_ex(library.get(),"?provider=hykem_async",TLS_server_method()));
+        set_up_context(async_server.get(),group_);
+        // Load EVP_PKEYs into this library context. Sharing a certificate
+        // key object across contexts can leave cached provider exports on
+        // the original synchronous context after this provider is unloaded.
+        load_server_identity(async_server.get(), cert_directory_);
+        SSL_CTX_set_mode(async_server.get(),SSL_MODE_ASYNC);
+    }
+
+    struct ConnectionPair {
+        Session session;
+        bool complete = false;
+        bool paused = false;
+    };
+    std::vector<ConnectionPair> sessions;
+    sessions.reserve(connections);
+    auto* ctx = async_server ? async_server.get() : server_.get();
+    for (std::size_t i=0; i<connections; ++i) sessions.push_back({create_session(ctx)});
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    TlsConcurrentStats stats;
+    try {
+        while (stats.completed < connections) {
+            if (std::chrono::steady_clock::now() >= deadline) throw std::runtime_error("concurrent TLS deadline expired");
+            bool advanced = false;
+            for (auto& item : sessions) {
+                if (item.complete) continue;
+                SSL* client = item.session.client.get();
+                SSL* server = item.session.server.get();
+                const auto client_done = advance_handshake(client,"client");
+                advanced |= relay(client,server);
+                const auto server_done = advance_handshake(server,"server",&item.paused);
+                stats.async_pauses += item.paused;
+                advanced |= relay(server,client);
+                if (client_done && server_done) {
+                    verify_session(client,group_);
+                    verify_session(server,group_);
+                    require(SSL_get0_peer_certificate(client) && SSL_get_verify_result(client)==X509_V_OK,
+                            "async client did not verify server certificate");
+                    verify_exporters(client,server);
+                    exchange(client,server,"hykem async client message");
+                    exchange(server,client,"hykem async server reply");
+                    item.complete = true;
+                    ++stats.completed;
+                    advanced = true;
+                }
+            }
+            if (progress) advanced |= progress();
+            if (!advanced) std::this_thread::sleep_for(poll_interval);
+        }
+    } catch (...) {
+        // Resume parked provider frames so their temporary secrets and
+        // shared completion states leave the ASYNC job before SSL_free.
+        if (provider) {
+            provider->aborting = true;
+            for (auto& item : sessions) if (item.paused) SSL_do_handshake(item.session.server.get());
+        }
+        throw;
+    }
+    stats.provider_submissions = provider ? provider->submissions : 0;
+    if (provider && stats.provider_submissions != connections) {
+        throw std::runtime_error("server TLS did not select the HyKEM KEM provider");
+    }
+    return stats;
 }
 
 }  // namespace hykem

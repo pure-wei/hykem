@@ -81,6 +81,9 @@ struct GpuBatchTimes : GpuTransferTimes {
     double validation_us = 0;
     double pack_us = 0;
     double reuse_wait_us = 0;
+    double launch_outer_us = 0;
+    double graph_front_us = 0;
+    double graph_tail_us = 0;
 };
 
 struct SlotBuffer {
@@ -99,6 +102,8 @@ private:
     cudaEvent_t upload_complete = nullptr;
     cudaEvent_t launch_complete = nullptr;
     cudaEvent_t clean_event = nullptr;
+    cudaEvent_t kernel_start = nullptr;
+    cudaEvent_t kernel_end = nullptr;
     unsigned char* host = nullptr;
     unsigned char* device = nullptr;
     std::size_t capacity = 0;
@@ -139,6 +144,8 @@ public:
 
     // Charge outstanding asynchronous cleanup to round throughput or shutdown.
     void drain_cleanup();
+    bool batch_ready(GpuRequest request) const;
+    bool cleanup_ready(GpuRequest completed) const;
     // Diagnostic interval from D2H completion through asynchronous device wipe.
     double device_cleanup_us(GpuRequest completed) const;
     bool slot_is_clean(GpuRequest completed) const;
@@ -153,6 +160,7 @@ private:
                                  unsigned actual_batch, GpuExecution execution, const unsigned char* test_coins);
     SlotBuffer& acquire(std::uint64_t id);
     SlotBuffer& pending(GpuRequest request);
+    const SlotBuffer& pending(GpuRequest request) const;
     const SlotBuffer& completed_slot(GpuRequest request) const;
     void allocate_slots(std::size_t bytes_per_slot, bool blocking_wait = false);
     void release_batches() noexcept;

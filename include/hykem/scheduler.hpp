@@ -1,0 +1,84 @@
+#pragma once
+
+#include "hykem/cpu_workers.hpp"
+#include "hykem/gpu_backend.hpp"
+#include "hykem/hybrid_cpu.hpp"
+
+#include <chrono>
+#include <functional>
+#include <optional>
+#include <string>
+
+namespace hykem {
+
+using SchedulerClock = std::chrono::steady_clock;
+using SchedulerTime = SchedulerClock::time_point;
+using RequestId = std::uint64_t;
+
+enum class SchedulingPolicy { cpu_avx2_mt, fixed_batch_gpu, sla_hybrid };
+enum class CompletionStatus { success, timed_out, cancelled, overloaded, failed };
+
+struct BatchCost {
+    unsigned batch;
+    double pre_us, x_us, g_us, cpu_kem_us, k_us;
+    double cpu_p95_us, gpu_p95_us;
+};
+
+// Strict YAML subset. Batches are mappings from size to a seven-value
+// flow sequence in the order of BatchCost fields after batch.
+struct CostModel {
+    std::string arch;
+    std::vector<BatchCost> batches;
+
+    static CostModel load(const std::string& path);
+    const BatchCost& covering(unsigned actual) const;
+    std::vector<unsigned> buckets() const;
+};
+
+struct SchedulerOptions {
+    SchedulingPolicy policy;
+    unsigned p99_sla_us, max_wait_us, fixed_batch, min_gpu_batch, cpu_batch;
+    unsigned cpu_quantum, max_queued, max_in_flight, poll_us;
+    double gpu_contention_weight;
+};
+
+struct ScheduledResult {
+    RequestId id;
+    CompletionStatus status;
+    SchedulerTime planned, accepted, dispatched, completed;
+    std::optional<GpuRequest> token;
+    std::optional<ServerResult> result;
+};
+
+struct SchedulerStats {
+    std::size_t cpu_requests = 0, gpu_requests = 0, gpu_batches = 0, gpu_tail_batches = 0;
+    std::size_t peak_in_flight = 0, peak_queue = 0;
+};
+
+// All public methods and completion callbacks run on the CpuWorkers
+// coordinator. Workers and GPU storage must outlive the scheduler.
+class HybridScheduler {
+public:
+    using Callback = std::function<void(ScheduledResult)>;
+
+    HybridScheduler(CpuWorkers& workers, GpuBackend* gpu, CostModel model, SchedulerOptions options);
+    ~HybridScheduler();
+    HybridScheduler(const HybridScheduler&) = delete;
+    HybridScheduler& operator=(const HybridScheduler&) = delete;
+
+    RequestId submit(Group group, Bytes peer_share, SchedulerTime planned, Callback completion);
+    bool cancel(RequestId id);
+    bool poll();
+    void drain();
+    std::size_t outstanding() const;
+    std::size_t queued() const;
+    const SchedulerStats& stats() const;
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+const char* policy_name(SchedulingPolicy policy);
+
+}  // namespace hykem

@@ -44,3 +44,18 @@ Base `2f836a8` plus V2 working tree. Final source SHA-256 `aad003fa6e3d1c2e57db4
 - Inline finalization at B=128 changed paired Wall p50 by -4.7% and p99 by -0.3%. `cuda_v2` keeps the inline policy.
 - SoA reduces per-item workspace from 19,040 B to 9,760 B relative to the staged AoS layout. AoSoA stays available as a comparison selector. For measured layout packing and p50/p95/p99, see the layout section of the report. NCU counters returned `ERR_NVGPUCTRPERM`; only static load-sector bounds and CUDA Event timings are available. [Profiler summary](v2_sm89_ncu.md)
 - The fused stages are retained for the compute and memory reductions. Same-batch high-B wall is constrained by CPU ECDHE, so a large kernel speedup can yield a small change in p50. The same-GPU direct V1 pair and independent V2 four-path run are archived. [V1/V2 pair](v2_ablation/v1_v2.csv) · [V2 overlap](v2_sm89_overlap.csv)
+
+## 2026-12-02 · Group A V3
+
+Base `3f072e2` plus V3 working tree. Source and configuration SHA-256 `6cf1cdb693d94ef69edbee2041d92609bac1917e6c3e5d4dd5715b65594da834`. RTX 4070 Ti SUPER sm_89, WSL2, CUDA 12.6.20, affinity 0,2,4,6.
+
+| 模块 / 对照 | 验证与指标 | 决策 |
+|---|---|---|
+| Coordinator + 3 parked workers | B=128 Graph Tx V2 1349.7 → 1163.5 µs。CPU/GPU 同口径 Tx service 分别 1062.8/1069.4 µs。 [闭合 CSV](v3_sm89_overlap.csv) | 保留 |
+| 固定分工 → 动态工作块 | B=128 Graph 调度剩余由 165.4 降至 92.7 µs。 [固定分工消融](v3_ablation/overlap_caller_striped.csv) | 保留动态工作块 |
+| Graph 内部 Event | 精确拆出 Graph 前后间隙，和 D2H/擦除隔离。固定 B128 同机再测与单独采样仍显示运行波动。 [内核阶段](v3_sm89_b128_overlap_events.csv) | 保留，硬件波动归因未完全闭合 |
+| 双槽位与 SLA 调度 | 正确性门禁覆盖同 batch_id 异槽交错、过期 generation、尾批、CPU 回退、GPU 提交、排队与执行中超时，以及取消后清理。 [CTest](v3_sm89_ctest.log) | 保留 |
+| 开放到达 | 648 轮实测，三个场景、三个 p99 SLA、八档速率和三次重复。CPU 用同一核预算，所有延迟按计划到达计入排队。 [开放到达 CSV](v3_sm89_open_loop.csv) | 保留 |
+| OpenSSL Provider + ASYNC | 24 条真正 GPU-backed Group A TLS 连接通过双槽位、证书、exporter 和记录验证。放弃跨 OSSL_LIB_CTX 共享证书私钥对象，引入各库上下文独立加载并通过 20 轮重跑。 | 保留 Provider 路径 |
+
+[V3 完整报告](v3_sm89_report.md)

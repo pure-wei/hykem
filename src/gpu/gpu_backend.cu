@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 namespace hykem {
 using namespace gpu_detail;
@@ -99,6 +100,8 @@ void GpuBackend::release() noexcept {
         }
         if (slot.device != nullptr) cudaFree(slot.device);
         if (slot.workspace != nullptr) cudaFree(slot.workspace);
+        if (slot.kernel_end != nullptr) cudaEventDestroy(slot.kernel_end);
+        if (slot.kernel_start != nullptr) cudaEventDestroy(slot.kernel_start);
         if (slot.clean_event != nullptr) cudaEventDestroy(slot.clean_event);
         if (slot.done_event != nullptr) cudaEventDestroy(slot.done_event);
         if (slot.launch_complete != nullptr) cudaEventDestroy(slot.launch_complete);
@@ -132,6 +135,10 @@ SlotBuffer& GpuBackend::acquire(std::uint64_t id) {
 }
 
 SlotBuffer& GpuBackend::pending(GpuRequest request) {
+    return const_cast<SlotBuffer&>(std::as_const(*this).pending(request));
+}
+
+const SlotBuffer& GpuBackend::pending(GpuRequest request) const {
     if (request.slot >= slots_.size()) throw std::invalid_argument("invalid CUDA request slot");
     auto& slot = slots_[request.slot];
     if (!slot.busy || request.request_id != slot.batch_id || request.generation != slot.generation_id) {

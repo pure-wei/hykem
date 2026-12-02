@@ -59,13 +59,14 @@ void launch_batch(GpuImplementation impl, KernelArgs args, unsigned grid, cudaSt
 }
 
 cudaGraphExec_t capture(cudaStream_t stream, KernelArgs args, unsigned bucket, GpuImplementation impl,
-                         const cudaEvent_t* phase_events) {
+                         const cudaEvent_t* phase_events, cudaEvent_t start, cudaEvent_t end) {
     cudaGraph_t graph = nullptr;
     cudaGraphExec_t executable = nullptr;
     require_cuda(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal), "begin bucket capture");
     try {
-        launch_batch(impl, args, bucket, stream, phase_events,
-                     phase_events ? cudaEventRecordExternal : cudaEventRecordDefault);
+        require_cuda(cudaEventRecordWithFlags(start, stream, cudaEventRecordExternal), "capture kernel start");
+        launch_batch(impl, args, bucket, stream, phase_events, cudaEventRecordExternal);
+        require_cuda(cudaEventRecordWithFlags(end, stream, cudaEventRecordExternal), "capture kernel end");
     } catch (...) {
         cudaStreamEndCapture(stream, &graph);
         if (graph != nullptr) cudaGraphDestroy(graph);
@@ -86,6 +87,7 @@ struct GpuBackend::BatchState {
         std::array<cudaEvent_t, cuda_stage_names.size()> stages{};
         bool has_phase_events = false;
         bool poisoned = false;
+        bool graph = false;
         double validation_us = 0;
         double pack_us = 0;
         double reuse_wait_us = 0;
@@ -134,6 +136,8 @@ GpuBackend::GpuBackend(GpuImplementation implementation, const std::vector<unsig
                 require_cuda(cudaMalloc(&slot.workspace, slot.workspace_bytes), "allocate ML-KEM workspace");
             }
             slot.cleanse();
+            require_cuda(cudaEventCreate(&slot.kernel_start), "create in-Graph start event");
+            require_cuda(cudaEventCreate(&slot.kernel_end), "create in-Graph end event");
             if (measure_kernel_stages) {
                 for (std::size_t i = 0; i < gpu_stage_count(implementation); ++i) {
                     require_cuda(cudaEventCreate(&state.stages[i]), "create kernel event");
@@ -143,7 +147,8 @@ GpuBackend::GpuBackend(GpuImplementation implementation, const std::vector<unsig
             state.graphs.reserve(buckets.size());
             for (const auto bucket : buckets) {
                 state.graphs.push_back(capture(slot.stream, args, bucket, implementation,
-                                               measure_kernel_stages ? state.stages.data() : nullptr));
+                                               measure_kernel_stages ? state.stages.data() : nullptr,
+                                               slot.kernel_start, slot.kernel_end));
                 require_cuda(cudaGraphUpload(state.graphs.back(), slot.stream), "upload bucket graph");
             }
             require_cuda(cudaStreamSynchronize(slot.stream), "await graph upload");
@@ -197,6 +202,7 @@ GpuRequest GpuBackend::submit_batch_impl(std::uint64_t id, const unsigned char* 
     slot.started = started;
     slot.length = actual;
     state.poisoned = test_coins != nullptr;
+    state.graph = execution == GpuExecution::graph;
     state.validation_us = microseconds(validated - validate_start);
     state.reuse_wait_us = microseconds(acquired - validated);
     state.has_phase_events = state.stages.front() != nullptr;
@@ -303,10 +309,16 @@ GpuBatchTimes GpuBackend::wait_batch(GpuRequest request, unsigned char* ct, std:
     try {
         require_cuda(cudaEventSynchronize(slot.done_event), "await ML-KEM batch");
         times.h2d_us = event_us(slot.transfer_start, slot.upload_complete);
-        times.launch_us = event_us(slot.upload_complete, slot.launch_complete);
+        times.launch_outer_us = event_us(slot.upload_complete, slot.launch_complete);
+        times.launch_us = times.launch_outer_us;
+        if (state.graph) {
+            times.launch_us = event_us(slot.kernel_start, slot.kernel_end);
+            times.graph_front_us = event_us(slot.upload_complete, slot.kernel_start);
+            times.graph_tail_us = event_us(slot.kernel_end, slot.launch_complete);
+        }
         times.d2h_us = event_us(slot.launch_complete, slot.done_event);
         if (state.has_phase_events) {
-            auto previous = slot.upload_complete;
+            auto previous = state.graph ? slot.kernel_start : slot.upload_complete;
             for (std::size_t i = 0; i < gpu_stage_count(batch_->implementation); ++i) {
                 times.stages_us[i] = event_us(previous, state.stages[i]);
                 previous = state.stages[i];
@@ -349,6 +361,23 @@ GpuBatchTimes GpuBackend::wait_batch(GpuRequest request, unsigned char* ct, std:
     times.wall_us = microseconds(wipe_start - slot.started);
     times.cleanse_us = microseconds(Clock::now() - wipe_start);
     return times;
+}
+
+bool GpuBackend::batch_ready(GpuRequest request) const {
+    if (!batch_) throw std::logic_error("construct a batch GPU backend first");
+    const auto status = cudaEventQuery(pending(request).done_event);
+    if (status == cudaErrorNotReady) return false;
+    require_cuda(status, "poll batch completion");
+    return true;
+}
+
+bool GpuBackend::cleanup_ready(GpuRequest request) const {
+    const auto& slot = completed_slot(request);
+    if (!slot.clean_pending) return true;
+    const auto status = cudaEventQuery(slot.clean_event);
+    if (status == cudaErrorNotReady) return false;
+    require_cuda(status, "poll batch cleanup");
+    return true;
 }
 
 }  // namespace hykem
