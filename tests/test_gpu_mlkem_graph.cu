@@ -38,10 +38,10 @@ struct Output {
         std::fill_n(ss.data(), ss.size(), poison);
     }
 
-    void read(GpuBackend& backend, GpuRequest request) {
+    void read(GpuBackend& backend, GpuRequest request, bool verify_clean = true) {
         backend.wait_batch(request, ct.data() + guard, ct.size() - 2 * guard,
                            ss.data() + guard, ss.size() - 2 * guard);
-        require(backend.slot_is_clean(request), "slot did not cleanse both host and device");
+        if (verify_clean) require(backend.slot_is_clean(request), "slot did not cleanse both host and device");
         const auto check = [](const unsigned char* p, std::size_t n) {
             return std::all_of(p, p + guard, [](auto b) { return b == poison; }) &&
                    std::all_of(p + n - guard, p + n, [](auto b) { return b == poison; });
@@ -99,6 +99,21 @@ void check_backend(GpuImplementation implementation, const std::vector<unsigned>
     rejects([&] { gpu.wait_batch(first, one.ct.data(), ct_bytes - 1, one.ss.data(), ss_bytes); });
     one.read(gpu, first);
 
+    if (uses_compact_transport(implementation)) {
+        std::array<GpuRequest, 2> latest{first, second};
+        for (unsigned i = 0; i < 20; ++i) {
+            const auto next = gpu.submit_batch(id, packed.data(), ek_bytes, 1, GpuExecution::graph);
+            const auto stale = latest[next.slot];
+            require(next.generation == stale.generation + 1, "fast reuse skipped a generation");
+            rejects([&] { gpu.wait_batch(stale, one.ct.data(), ct_bytes, one.ss.data(), ss_bytes); });
+            one.read(gpu, next, false);
+            latest[next.slot] = next;
+        }
+        require(gpu.slot_is_clean(latest[0]) && gpu.slot_is_clean(latest[1]),
+                "immediate reuse left data in the two-slot pool");
+        first = latest[0];
+    }
+
     std::set<Bytes> ciphertexts;
     for (unsigned replay = 0; replay < 100; ++replay) {
         const auto next = gpu.submit_batch(id, packed.data(), ek_bytes, 1, GpuExecution::graph);
@@ -121,8 +136,15 @@ void check_backend(GpuImplementation implementation, const std::vector<unsigned>
         rejects([&] { gpu.submit_batch(++id, packed.data(), ek_bytes - 1, 1, mode); });
         rejects([&] { gpu.submit_batch(++id, packed.data(), 0, 0, mode); });
     }
+    for (const std::size_t offset : {0u, 21u, 24u, 1149u}) {
+        auto malformed = packed;
+        malformed[ek_bytes + offset + 1] =
+            static_cast<unsigned char>((malformed[ek_bytes + offset + 1] & 0x0F) | 0x10);
+        malformed[ek_bytes + offset + 2] = 0xD0; // second coefficient = 3329
+        rejects([&] { gpu.submit_batch(++id, malformed.data(), 2 * ek_bytes, 2, GpuExecution::graph); });
+    }
     require(gpu.slot_is_clean(first), "rejected input modified a slot");
-    std::cout << (implementation == GpuImplementation::cuda_baseline ? "cuda_baseline" : "cupqc_async")
+    std::cout << gpu_implementation_name(implementation)
               << ": " << comparisons << " byte-exact cases, poison and cleanup verified, "
                  "100 unique Graph replays, stale tokens and non-canonical keys rejected\n";
 }
@@ -133,6 +155,15 @@ int main() {
     try {
         const std::vector<unsigned> buckets{1, 4, 8, 16, 32, 64, 128};
         check_backend(hykem::GpuImplementation::cuda_baseline, buckets);
+        for (auto implementation : {hykem::GpuImplementation::cuda_v2_transport,
+                                    hykem::GpuImplementation::cuda_v2_validate,
+                                    hykem::GpuImplementation::cuda_v2_hash, hykem::GpuImplementation::cuda_v2_sampling,
+                                    hykem::GpuImplementation::cuda_v2_ntt,
+                                    hykem::GpuImplementation::cuda_v2_soa,
+                                    hykem::GpuImplementation::cuda_v2_aosoa,
+                                    hykem::GpuImplementation::cuda_v2}) {
+            check_backend(implementation, buckets);
+        }
         if (hykem::GpuBackend::cupqc_available()) {
             check_backend(hykem::GpuImplementation::cupqc_async, buckets);
         } else {

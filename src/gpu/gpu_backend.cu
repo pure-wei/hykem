@@ -20,9 +20,27 @@ void SlotBuffer::cleanse() {
     }
     require_cuda(cudaMemsetAsync(device, 0, capacity, stream), "wipe device slot");
     require_cuda(cudaStreamSynchronize(stream), "await device wipe");
+    clean_pending = false;
+    cleanse_host();
+}
+
+void SlotBuffer::cleanse_host() {
     OPENSSL_cleanse(host, capacity);
     length = 0;
     busy = false;
+}
+
+void SlotBuffer::wait_clean() {
+    if (clean_pending) {
+        if (cudaEventQuery(clean_event) != cudaSuccess) {
+            require_cuda(cudaEventSynchronize(clean_event), "await asynchronous slot wipe");
+        }
+        clean_pending = false;
+    }
+}
+
+void GpuBackend::drain_cleanup() {
+    for (auto& slot : slots_) slot.wait_clean();
 }
 
 GpuBackend::GpuBackend(std::size_t bytes_per_slot, HostMemory memory) : memory_(memory) {
@@ -34,7 +52,7 @@ GpuBackend::GpuBackend(std::size_t bytes_per_slot, HostMemory memory) : memory_(
     }
 }
 
-void GpuBackend::allocate_slots(std::size_t bytes_per_slot) {
+void GpuBackend::allocate_slots(std::size_t bytes_per_slot, bool blocking_wait) {
     if (bytes_per_slot == 0 || bytes_per_slot > std::numeric_limits<std::size_t>::max() / slots_.size()) {
         throw std::invalid_argument("invalid CUDA slot capacity");
     }
@@ -44,7 +62,11 @@ void GpuBackend::allocate_slots(std::size_t bytes_per_slot) {
         require_cuda(cudaEventCreate(&slot.transfer_start), "create transfer event");
         require_cuda(cudaEventCreate(&slot.upload_complete), "create upload event");
         require_cuda(cudaEventCreate(&slot.launch_complete), "create launch event");
-        require_cuda(cudaEventCreate(&slot.done_event), "create completion event");
+        const unsigned wait_flags = blocking_wait ? cudaEventBlockingSync : cudaEventDefault;
+        require_cuda(cudaEventCreateWithFlags(&slot.done_event, wait_flags), "create completion event");
+        if (blocking_wait) {
+            require_cuda(cudaEventCreateWithFlags(&slot.clean_event, cudaEventBlockingSync), "create clean event");
+        }
         if (memory_ == HostMemory::pinned) {
             require_cuda(cudaMallocHost(reinterpret_cast<void**>(&slot.host), bytes_per_slot), "allocate pinned host slot");
         } else {
@@ -77,6 +99,7 @@ void GpuBackend::release() noexcept {
         }
         if (slot.device != nullptr) cudaFree(slot.device);
         if (slot.workspace != nullptr) cudaFree(slot.workspace);
+        if (slot.clean_event != nullptr) cudaEventDestroy(slot.clean_event);
         if (slot.done_event != nullptr) cudaEventDestroy(slot.done_event);
         if (slot.launch_complete != nullptr) cudaEventDestroy(slot.launch_complete);
         if (slot.upload_complete != nullptr) cudaEventDestroy(slot.upload_complete);
@@ -86,9 +109,19 @@ void GpuBackend::release() noexcept {
 }
 
 SlotBuffer& GpuBackend::acquire(std::uint64_t id) {
-    const auto free = std::find_if(slots_.begin(), slots_.end(), [](const auto& slot) { return !slot.busy; });
+    auto free = std::find_if(slots_.begin(), slots_.end(), [](const auto& slot) { return !slot.busy; });
     if (free == slots_.end()) throw std::logic_error("both CUDA slots are in flight");
+    // Prefer an immediately reusable slot when a former request is still wiping.
+    if (free->clean_pending && cudaEventQuery(free->clean_event) == cudaErrorNotReady) {
+        for (auto next = free + 1; next != slots_.end(); ++next) {
+            if (!next->busy && (!next->clean_pending || cudaEventQuery(next->clean_event) == cudaSuccess)) {
+                free = next;
+                break;
+            }
+        }
+    }
     auto& slot = *free;
+    slot.wait_clean();
     if (slot.generation_id == std::numeric_limits<std::uint64_t>::max()) {
         throw std::overflow_error("CUDA slot generation exhausted");
     }
@@ -156,11 +189,26 @@ GpuTransferTimes GpuBackend::transfer(std::uint64_t request_id, const void* inpu
     return wait(submit(request_id, input, bytes), output, bytes);
 }
 
-bool GpuBackend::slot_is_clean(GpuRequest completed) const {
+const SlotBuffer& GpuBackend::completed_slot(GpuRequest completed) const {
     const auto& slot = slots_.at(completed.slot);
     if (slot.busy || slot.generation_id == 0 || completed.request_id != slot.batch_id ||
         completed.generation != slot.generation_id) {
         throw std::invalid_argument("CUDA cleanup check requires the last completed request");
+    }
+    return slot;
+}
+
+double GpuBackend::device_cleanup_us(GpuRequest completed) const {
+    const auto& slot = completed_slot(completed);
+    if (slot.clean_event == nullptr) return 0;
+    require_cuda(cudaEventSynchronize(slot.clean_event), "measure completed slot wipe");
+    return event_us(slot.done_event, slot.clean_event);
+}
+
+bool GpuBackend::slot_is_clean(GpuRequest completed) const {
+    const auto& slot = completed_slot(completed);
+    if (slot.clean_pending) {
+        require_cuda(cudaEventSynchronize(slot.clean_event), "verify completed slot wipe event");
     }
     const auto zero = [](unsigned char byte) { return byte == 0; };
     if (!std::all_of(slot.host, slot.host + slot.capacity, zero)) return false;

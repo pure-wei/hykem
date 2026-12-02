@@ -12,7 +12,29 @@ namespace hykem {
 
 enum class Group;
 enum class HostMemory { pageable, pinned };
-enum class GpuImplementation { cuda_baseline, cupqc_async };
+enum class GpuImplementation {
+    cuda_baseline, cupqc_async, cuda_v2_transport, cuda_v2_validate, cuda_v2_hash, cuda_v2_sampling,
+    cuda_v2_ntt, cuda_v2_soa, cuda_v2_aosoa, cuda_v2
+};
+
+inline constexpr const char* gpu_implementation_name(GpuImplementation implementation) {
+    switch (implementation) {
+        case GpuImplementation::cuda_baseline: return "cuda_baseline";
+        case GpuImplementation::cupqc_async: return "cupqc_async";
+        case GpuImplementation::cuda_v2_transport: return "cuda_v2_transport";
+        case GpuImplementation::cuda_v2_validate: return "cuda_v2_validate";
+        case GpuImplementation::cuda_v2_hash: return "cuda_v2_hash";
+        case GpuImplementation::cuda_v2_sampling: return "cuda_v2_sampling";
+        case GpuImplementation::cuda_v2_ntt: return "cuda_v2_ntt";
+        case GpuImplementation::cuda_v2_soa: return "cuda_v2_soa";
+        case GpuImplementation::cuda_v2_aosoa: return "cuda_v2_aosoa";
+        case GpuImplementation::cuda_v2: return "cuda_v2";
+    }
+    return "unknown";
+}
+inline constexpr bool uses_compact_transport(GpuImplementation implementation) {
+    return implementation != GpuImplementation::cuda_baseline && implementation != GpuImplementation::cupqc_async;
+}
 enum class GpuExecution { eager, graph };
 
 inline constexpr std::size_t mlkem768_ek_bytes = 1184;
@@ -22,6 +44,27 @@ inline constexpr std::array<const char*, 9> cuda_stage_names{
     "hash", "matrix_xof", "matrix_sample", "noise_xof", "noise_sample_decode",
     "ntt", "multiply", "intt", "encode"
 };
+
+inline constexpr std::array<const char*, 7> cuda_sampling_stage_names{
+    "hash", "matrix_gen", "noise", "ntt", "multiply", "intt", "encode"
+};
+inline constexpr std::array<const char*, 4> cuda_v2_stage_names{
+    "hash", "matrix_gen", "noise", "ntt_fused"
+};
+
+inline constexpr bool uses_warp_sampling(GpuImplementation impl) {
+    return impl >= GpuImplementation::cuda_v2_hash && impl <= GpuImplementation::cuda_v2;
+}
+
+inline constexpr std::size_t gpu_stage_count(GpuImplementation impl) {
+    if (impl == GpuImplementation::cuda_v2_sampling) return cuda_sampling_stage_names.size();
+    return impl >= GpuImplementation::cuda_v2_ntt ? cuda_v2_stage_names.size() : cuda_stage_names.size();
+}
+
+inline constexpr const char* gpu_stage_name(GpuImplementation impl, std::size_t index) {
+    if (impl == GpuImplementation::cuda_v2_sampling) return cuda_sampling_stage_names[index];
+    return impl >= GpuImplementation::cuda_v2_ntt ? cuda_v2_stage_names[index] : cuda_stage_names[index];
+}
 
 namespace testing { struct GpuBatchAccess; }
 
@@ -35,6 +78,9 @@ struct GpuTransferTimes {
 
 struct GpuBatchTimes : GpuTransferTimes {
     std::array<double, cuda_stage_names.size()> stages_us{};
+    double validation_us = 0;
+    double pack_us = 0;
+    double reuse_wait_us = 0;
 };
 
 struct SlotBuffer {
@@ -45,11 +91,14 @@ struct SlotBuffer {
 private:
     friend class GpuBackend;
     void cleanse();
+    void cleanse_host();
+    void wait_clean();
     std::chrono::steady_clock::time_point started;
     cudaStream_t stream = nullptr;
     cudaEvent_t transfer_start = nullptr;
     cudaEvent_t upload_complete = nullptr;
     cudaEvent_t launch_complete = nullptr;
+    cudaEvent_t clean_event = nullptr;
     unsigned char* host = nullptr;
     unsigned char* device = nullptr;
     std::size_t capacity = 0;
@@ -57,6 +106,7 @@ private:
     void* workspace = nullptr;
     std::size_t workspace_bytes = 0;
     bool busy = false;
+    bool clean_pending = false;
 };
 
 struct GpuRequest {
@@ -87,6 +137,10 @@ public:
     GpuBatchTimes wait_batch(GpuRequest request, unsigned char* ct, std::size_t ct_bytes,
                              unsigned char* ss, std::size_t ss_bytes);
 
+    // Charge outstanding asynchronous cleanup to round throughput or shutdown.
+    void drain_cleanup();
+    // Diagnostic interval from D2H completion through asynchronous device wipe.
+    double device_cleanup_us(GpuRequest completed) const;
     bool slot_is_clean(GpuRequest completed) const;
     std::size_t device_bytes() const;
     std::size_t pinned_bytes() const;
@@ -99,7 +153,8 @@ private:
                                  unsigned actual_batch, GpuExecution execution, const unsigned char* test_coins);
     SlotBuffer& acquire(std::uint64_t id);
     SlotBuffer& pending(GpuRequest request);
-    void allocate_slots(std::size_t bytes_per_slot);
+    const SlotBuffer& completed_slot(GpuRequest request) const;
+    void allocate_slots(std::size_t bytes_per_slot, bool blocking_wait = false);
     void release_batches() noexcept;
     void release() noexcept;
 

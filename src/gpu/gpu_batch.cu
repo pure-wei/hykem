@@ -1,9 +1,13 @@
 #include "gpu_internal.hpp"
+#include "mlkem_batch_validation.hpp"
 #include "hykem/hybrid_cpu.hpp"
+
+#include <openssl/crypto.h>
 
 #include <algorithm>
 #include <cstring>
 #include <exception>
+#include <string_view>
 
 namespace hykem {
 using namespace gpu_detail;
@@ -13,21 +17,46 @@ constexpr auto group = Group::x25519_mlkem768;
 constexpr unsigned char poison = 0xA5;
 constexpr std::size_t guard_bytes = 32;
 
-// Bases and per-item strides are aligned for both implementations.
-struct Layout {
-    explicit Layout(unsigned capacity)
-        : coins(guard_bytes + capacity * mlkem768_ek_bytes),
-          ct(coins + capacity * mlkem768_secret_bytes + guard_bytes),
-          ss(ct + capacity * mlkem768_ct_bytes + 2 * guard_bytes),
-          bytes(ss + capacity * mlkem768_secret_bytes + guard_bytes) {}
+// Compact transport uses a record per request so active tail batches are
+// contiguous in both directions. Graph bindings and strides stay fixed.
+constexpr std::size_t input_stride = mlkem768_ek_bytes + mlkem768_secret_bytes;
+constexpr std::size_t output_stride = mlkem768_ct_bytes + mlkem768_secret_bytes;
+
+struct BatchLayout {
+    BatchLayout(unsigned count, bool compact)
+        : capacity(count), compact(compact),
+          coins(compact ? guard_bytes + mlkem768_ek_bytes : guard_bytes + count * mlkem768_ek_bytes),
+          ct(2 * guard_bytes + count * input_stride),
+          ss(compact ? ct + mlkem768_ct_bytes : ct + count * mlkem768_ct_bytes + 2 * guard_bytes),
+          bytes(compact ? ct + count * output_stride + guard_bytes
+                        : ss + count * mlkem768_secret_bytes + guard_bytes) {}
 
     KernelArgs bind(unsigned char* base, void* workspace) const {
-        return {reinterpret_cast<unsigned*>(base), base + guard_bytes, base + coins,
-                base + ct, base + ss, workspace};
+        KernelArgs args{reinterpret_cast<unsigned*>(base), base + guard_bytes, base + coins,
+                        base + ct, base + ss, workspace};
+        args.capacity = capacity;
+        if (compact) {
+            args.key_stride = args.coin_stride = input_stride;
+            args.ct_stride = args.ss_stride = output_stride;
+        }
+        return args;
     }
 
+    unsigned capacity;
+    bool compact;
     std::size_t coins, ct, ss, bytes;
 };
+
+void launch_batch(GpuImplementation impl, KernelArgs args, unsigned grid, cudaStream_t stream,
+                  const cudaEvent_t* phase_events, unsigned flags = cudaEventRecordDefault) {
+    if (uses_warp_sampling(impl)) {
+        launch_cuda_v2(impl, args, grid, stream, phase_events, flags);
+    } else if (impl == GpuImplementation::cupqc_async) {
+        launch_cupqc(args, grid, stream);
+    } else {
+        launch_cuda_baseline(args, grid, stream, phase_events, flags);
+    }
+}
 
 cudaGraphExec_t capture(cudaStream_t stream, KernelArgs args, unsigned bucket, GpuImplementation impl,
                          const cudaEvent_t* phase_events) {
@@ -35,12 +64,8 @@ cudaGraphExec_t capture(cudaStream_t stream, KernelArgs args, unsigned bucket, G
     cudaGraphExec_t executable = nullptr;
     require_cuda(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal), "begin bucket capture");
     try {
-        if (impl == GpuImplementation::cuda_baseline) {
-            launch_cuda_baseline(args, bucket, stream, phase_events,
-                                 phase_events ? cudaEventRecordExternal : cudaEventRecordDefault);
-        } else {
-            launch_cupqc(args, bucket, stream);
-        }
+        launch_batch(impl, args, bucket, stream, phase_events,
+                     phase_events ? cudaEventRecordExternal : cudaEventRecordDefault);
     } catch (...) {
         cudaStreamEndCapture(stream, &graph);
         if (graph != nullptr) cudaGraphDestroy(graph);
@@ -61,10 +86,13 @@ struct GpuBackend::BatchState {
         std::array<cudaEvent_t, cuda_stage_names.size()> stages{};
         bool has_phase_events = false;
         bool poisoned = false;
+        double validation_us = 0;
+        double pack_us = 0;
+        double reuse_wait_us = 0;
     };
 
     BatchState(GpuImplementation impl, const std::vector<unsigned>& sizes)
-        : implementation(impl), buckets(sizes), layout(buckets.back()) {}
+        : implementation(impl), buckets(sizes), layout(buckets.back(), uses_compact_transport(impl)) {}
 
     ~BatchState() {
         for (auto& slot : slots) {
@@ -75,7 +103,7 @@ struct GpuBackend::BatchState {
 
     GpuImplementation implementation;
     std::vector<unsigned> buckets;
-    Layout layout;
+    BatchLayout layout;
     std::array<BatchSlot, 2> slots;
 };
 
@@ -86,27 +114,30 @@ GpuBackend::GpuBackend(GpuImplementation implementation, const std::vector<unsig
         std::adjacent_find(buckets.begin(), buckets.end()) != buckets.end()) {
         throw std::invalid_argument("CUDA Graph buckets must be positive, strictly increasing and at most 65535");
     }
-    if (implementation != GpuImplementation::cuda_baseline && implementation != GpuImplementation::cupqc_async) {
+    if (std::string_view(gpu_implementation_name(implementation)) == "unknown") {
         throw std::invalid_argument("unknown GPU ML-KEM implementation");
     }
-    if (measure_kernel_stages && implementation != GpuImplementation::cuda_baseline) {
-        throw std::invalid_argument("per-kernel CUDA events require cuda_baseline");
+    if (measure_kernel_stages && implementation == GpuImplementation::cupqc_async) {
+        throw std::invalid_argument("per-kernel CUDA events require a native CUDA backend");
     }
-    const auto stride = implementation == GpuImplementation::cuda_baseline
-        ? cuda_workspace_stride() : cupqc_workspace_stride();
+    const auto stride = implementation == GpuImplementation::cupqc_async
+        ? cupqc_workspace_stride() : cuda_workspace_stride();
     try {
         batch_ = new BatchState(implementation, buckets);
-        allocate_slots(batch_->layout.bytes);
+        allocate_slots(batch_->layout.bytes, batch_->layout.compact);
         for (std::size_t index = 0; index < slots_.size(); ++index) {
             auto& slot = slots_[index];
             auto& state = batch_->slots[index];
-            slot.workspace_bytes = stride * buckets.back();
+            slot.workspace_bytes = uses_warp_sampling(implementation)
+                ? cuda_v2_workspace_bytes(implementation, buckets.back()) : stride * buckets.back();
             if (slot.workspace_bytes > 0) {
                 require_cuda(cudaMalloc(&slot.workspace, slot.workspace_bytes), "allocate ML-KEM workspace");
             }
             slot.cleanse();
             if (measure_kernel_stages) {
-                for (auto& event : state.stages) require_cuda(cudaEventCreate(&event), "create kernel event");
+                for (std::size_t i = 0; i < gpu_stage_count(implementation); ++i) {
+                    require_cuda(cudaEventCreate(&state.stages[i]), "create kernel event");
+                }
             }
             const auto args = batch_->layout.bind(slot.device, slot.workspace);
             state.graphs.reserve(buckets.size());
@@ -144,10 +175,17 @@ GpuRequest GpuBackend::submit_batch_impl(std::uint64_t id, const unsigned char* 
         (execution != GpuExecution::graph && execution != GpuExecution::eager)) {
         throw std::invalid_argument("invalid ML-KEM batch input");
     }
-    for (unsigned i = 0; i < actual; ++i) {
-        validate_kem_public_key(group, ek + i * mlkem768_ek_bytes, mlkem768_ek_bytes);
+    const auto validate_start = Clock::now();
+    if (batch_->implementation >= GpuImplementation::cuda_v2_validate) {
+        validate_mlkem768_batch(ek, actual);
+    } else {
+        for (unsigned i = 0; i < actual; ++i) {
+            validate_kem_public_key(group, ek + i * mlkem768_ek_bytes, mlkem768_ek_bytes);
+        }
     }
+    const auto validated = Clock::now();
     auto& slot = acquire(id);
+    const auto acquired = Clock::now();
     const auto index = static_cast<std::size_t>(&slot - slots_.data());
     auto& state = batch_->slots[index];
     const auto& layout = batch_->layout;
@@ -159,28 +197,50 @@ GpuRequest GpuBackend::submit_batch_impl(std::uint64_t id, const unsigned char* 
     slot.started = started;
     slot.length = actual;
     state.poisoned = test_coins != nullptr;
+    state.validation_us = microseconds(validated - validate_start);
+    state.reuse_wait_us = microseconds(acquired - validated);
     state.has_phase_events = state.stages.front() != nullptr;
     try {
         std::memcpy(host, &actual, sizeof(actual));
-        std::memcpy(host + guard_bytes, ek, ek_bytes);
+        if (layout.compact) {
+            // The output area has no consumers yet. Use it for the contiguous
+            // RNG call, transpose coins into upload records, then erase it.
+            auto* random = host + layout.ct;
+            if (state.poisoned) std::memcpy(random, test_coins, random_bytes);
+            else make_encapsulation_coins(random, random_bytes);
+            const auto pack_start = Clock::now();
+            for (unsigned i = 0; i < actual; ++i) {
+                auto* record = host + guard_bytes + i * input_stride;
+                std::memcpy(record, ek + i * mlkem768_ek_bytes, mlkem768_ek_bytes);
+                std::memcpy(record + mlkem768_ek_bytes, random + i * mlkem768_secret_bytes, mlkem768_secret_bytes);
+            }
+            OPENSSL_cleanse(random, random_bytes);
+            state.pack_us = microseconds(Clock::now() - pack_start);
+        } else {
+            const auto pack_start = Clock::now();
+            std::memcpy(host + guard_bytes, ek, ek_bytes);
+            state.pack_us = microseconds(Clock::now() - pack_start);
+            if (state.poisoned) std::memcpy(host + layout.coins, test_coins, random_bytes);
+            else make_encapsulation_coins(host + layout.coins, random_bytes);
+        }
         if (state.poisoned) {
-            std::memcpy(host + layout.coins, test_coins, random_bytes);
             require_cuda(cudaMemsetAsync(device + layout.ct - guard_bytes, poison,
                                          layout.bytes - layout.ct + guard_bytes, stream), "poison device outputs");
-            // Fresh cudaMallocHost contents and prior outputs must not mask a missed transfer.
             std::memset(host + layout.ct - guard_bytes, poison ^ 0xff,
                         layout.bytes - layout.ct + guard_bytes);
-        } else {
-            make_encapsulation_coins(host + layout.coins, random_bytes);
         }
         const auto h2d = [&](std::size_t offset, std::size_t bytes) {
             require_cuda(cudaMemcpyAsync(device + offset, host + offset, bytes,
                                          cudaMemcpyHostToDevice, stream), "upload ML-KEM batch");
         };
         require_cuda(cudaEventRecord(slot.transfer_start, stream), "record H2D start");
-        h2d(0, sizeof(actual));
-        h2d(guard_bytes, ek_bytes);
-        h2d(layout.coins, random_bytes);
+        if (layout.compact) {
+            h2d(0, guard_bytes + actual * input_stride);
+        } else {
+            h2d(0, sizeof(actual));
+            h2d(guard_bytes, ek_bytes);
+            h2d(layout.coins, random_bytes);
+        }
         require_cuda(cudaEventRecord(slot.upload_complete, stream), "record H2D completion");
 
         if (execution == GpuExecution::graph) {
@@ -189,11 +249,8 @@ GpuRequest GpuBackend::submit_batch_impl(std::uint64_t id, const unsigned char* 
             require_cuda(cudaGraphLaunch(graph, stream), "launch ML-KEM bucket graph");
         } else {
             const auto args = layout.bind(device, slot.workspace);
-            if (batch_->implementation == GpuImplementation::cuda_baseline) {
-                launch_cuda_baseline(args, actual, stream, state.has_phase_events ? state.stages.data() : nullptr);
-            } else {
-                launch_cupqc(args, actual, stream);
-            }
+            launch_batch(batch_->implementation, args, actual, stream,
+                         state.has_phase_events ? state.stages.data() : nullptr);
         }
 
         require_cuda(cudaEventRecord(slot.launch_complete, stream), "record kernel completion");
@@ -201,14 +258,27 @@ GpuRequest GpuBackend::submit_batch_impl(std::uint64_t id, const unsigned char* 
             require_cuda(cudaMemcpyAsync(host + offset, device + offset, bytes,
                                          cudaMemcpyDeviceToHost, stream), "download ML-KEM batch");
         };
-        d2h(layout.ct, ct_bytes);
-        d2h(layout.ss, random_bytes);
-        if (state.poisoned) {
-            d2h(layout.ct - guard_bytes, guard_bytes);
-            d2h(layout.ct + ct_bytes, layout.ss - layout.ct - ct_bytes);
-            d2h(layout.ss + random_bytes, layout.bytes - layout.ss - random_bytes);
+        if (layout.compact) {
+            if (state.poisoned) d2h(layout.ct - guard_bytes, layout.bytes - layout.ct + guard_bytes);
+            else d2h(layout.ct, actual * output_stride);
+        } else {
+            d2h(layout.ct, ct_bytes);
+            d2h(layout.ss, random_bytes);
+            if (state.poisoned) {
+                d2h(layout.ct - guard_bytes, guard_bytes);
+                d2h(layout.ct + ct_bytes, layout.ss - layout.ct - ct_bytes);
+                d2h(layout.ss + random_bytes, layout.bytes - layout.ss - random_bytes);
+            }
         }
         require_cuda(cudaEventRecord(slot.done_event, stream), "record D2H completion");
+        if (layout.compact) {
+            if (slot.workspace != nullptr) {
+                require_cuda(cudaMemsetAsync(slot.workspace, 0, slot.workspace_bytes, stream), "enqueue workspace wipe");
+            }
+            require_cuda(cudaMemsetAsync(slot.device, 0, slot.capacity, stream), "enqueue device slot wipe");
+            require_cuda(cudaEventRecord(slot.clean_event, stream), "record device slot wipe");
+            slot.clean_pending = true;
+        }
     } catch (...) {
         const auto error = std::current_exception();
         try { slot.cleanse(); } catch (...) { /* slot stays busy on a failed wipe */ }
@@ -237,7 +307,7 @@ GpuBatchTimes GpuBackend::wait_batch(GpuRequest request, unsigned char* ct, std:
         times.d2h_us = event_us(slot.launch_complete, slot.done_event);
         if (state.has_phase_events) {
             auto previous = slot.upload_complete;
-            for (std::size_t i = 0; i < state.stages.size(); ++i) {
+            for (std::size_t i = 0; i < gpu_stage_count(batch_->implementation); ++i) {
                 times.stages_us[i] = event_us(previous, state.stages[i]);
                 previous = state.stages[i];
             }
@@ -246,21 +316,36 @@ GpuBatchTimes GpuBackend::wait_batch(GpuRequest request, unsigned char* ct, std:
             const auto untouched = [&](std::size_t begin, std::size_t end) {
                 return std::all_of(host + begin, host + end, [](auto b) { return b == poison; });
             };
-            if (!untouched(layout.ct - guard_bytes, layout.ct) ||
-                !untouched(layout.ct + actual * mlkem768_ct_bytes, layout.ss) ||
-                !untouched(layout.ss + actual * mlkem768_secret_bytes, layout.bytes)) {
+            const bool tail_clean = layout.compact
+                ? untouched(layout.ct + actual * output_stride, layout.bytes)
+                : untouched(layout.ct + actual * mlkem768_ct_bytes, layout.ss) &&
+                  untouched(layout.ss + actual * mlkem768_secret_bytes, layout.bytes);
+            if (!untouched(layout.ct - guard_bytes, layout.ct) || !tail_clean) {
                 throw std::runtime_error("ML-KEM kernel overwrote an output guard or a padded item");
             }
         }
-        std::memcpy(ct, host + layout.ct, actual * mlkem768_ct_bytes);
-        std::memcpy(ss, host + layout.ss, actual * mlkem768_secret_bytes);
+        const auto unpack_start = Clock::now();
+        if (layout.compact) {
+            for (std::size_t i = 0; i < actual; ++i) {
+                const auto* record = host + layout.ct + i * output_stride;
+                std::memcpy(ct + i * mlkem768_ct_bytes, record, mlkem768_ct_bytes);
+                std::memcpy(ss + i * mlkem768_secret_bytes, record + mlkem768_ct_bytes, mlkem768_secret_bytes);
+            }
+        } else {
+            std::memcpy(ct, host + layout.ct, actual * mlkem768_ct_bytes);
+            std::memcpy(ss, host + layout.ss, actual * mlkem768_secret_bytes);
+        }
+        times.pack_us = state.pack_us + microseconds(Clock::now() - unpack_start);
     } catch (...) {
         const auto error = std::current_exception();
         try { slot.cleanse(); } catch (...) { /* slot stays busy on a failed wipe */ }
         std::rethrow_exception(error);
     }
     const auto wipe_start = Clock::now();
-    slot.cleanse();
+    if (layout.compact) slot.cleanse_host();
+    else slot.cleanse();
+    times.validation_us = state.validation_us;
+    times.reuse_wait_us = state.reuse_wait_us;
     times.wall_us = microseconds(wipe_start - slot.started);
     times.cleanse_us = microseconds(Clock::now() - wipe_start);
     return times;

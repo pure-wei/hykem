@@ -24,3 +24,23 @@
 | Compare | Seven reversed-order paired rounds across all seven sizes. Graph versus sync median p50 delta at B=16/64/128 is -25.6% / -26.0% / -28.4%. CPU had the lowest p50 at every tested size. [CSV](v1_sm89_overlap.csv) |
 | Profile | NCU blocked by `ERR_NVGPUCTRPERM`. Graph events identified SHA3/SHAKE (57.1%–67.3%) and transfers/cleanup/graph boundary (22.4%–32.6%) as the top two categories. [Profile](v1_sm89_ncu.md) |
 | Decision | Keep native baseline and both dispatch modes as V2 controls. Start with Keccak state layout and matrix XOF, then reduce transfer and cleanup overhead. [Full report](v1_sm89_report.md) |
+
+## 2026-12-02 · Group A V2
+
+Base `2f836a8` plus V2 working tree. Final source SHA-256 `aad003fa6e3d1c2e57db4d20a9485c3f12aae79f61af977beafb2e65b3c66b64`. RTX 4070 Ti SUPER / sm_89, CUDA 12.6.20, driver 621.01, WSL2 and cores 0,2,4,6. Each row uses a separate seven-round A/B reversal with the entire frozen matrix. Columns show the geometric mean of the seven per-bucket median paired ratios. Lower durations are better. [V2 report](v2_sm89_report.md) · [gate log](v2_sm89_ctest.log)
+
+| Ablation | Baseline → candidate | Graph p50 | Graph p99 | Kernel event | Decision |
+|---|---|---:|---:|---:|---|
+| [主机封包、单次双向拷贝、BlockingSync 与异步清理](v2_ablation/transport.csv) | `cuda_baseline` → `cuda_v2_transport` | -35.1% | -31.7% | -1.9% | 保留 |
+| [16 系数一组的 AVX2 并行模数检查](v2_ablation/validation.csv) | `cuda_v2_transport` → `cuda_v2_validate` | +0.9% | -1.9% | +1.4% | 保留，整批校验成本下降 |
+| [仅替换 SHA3-256 / SHA3-512 Hash](v2_ablation/warp_hash.csv) | `cuda_v2_validate` → `cuda_v2_hash` | -9.9% | -1.0% | -27.4% | 保留 |
+| [warp SHAKE + 矩阵拒绝 / CBD / 解包融合](v2_ablation/sampling.csv) | `cuda_v2_hash` → `cuda_v2_sampling` | -16.5% | -4.8% | -79.9% | 保留 |
+| [Shared Memory NTT / MatVec / INTT / Encode](v2_ablation/ntt.csv) | `cuda_v2_sampling` → `cuda_v2_ntt` | -0.2% | +0.2% | -0.8% | 保留，Graph p50 整体近持平 |
+| [AoS → 紧凑 SoA](v2_ablation/compact_soa.csv) | `cuda_v2_ntt` → `cuda_v2_soa` | +1.0% | -0.1% | +1.1% | 保留，减少 48.7% 工作区 |
+| [紧凑 SoA → AoSoA，8 请求一组](v2_ablation/layouts.csv) | `cuda_v2_soa` → `cuda_v2_aosoa` | +0.8% | -1.8% | -0.8% | AoSoA 仅用于复现实验，默认采用 SoA |
+| [B=128 的 HKDF/编码从 worker 池切到协调线程](v2_ablation/finalize.csv) | `cuda_v2_soa` → `cuda_v2` | -0.6% | -1.8% | +1.1% | 保留 |
+
+- Validation at B=128 dropped from 23.9 µs to 2.4 µs. Overall p50 was within ~1% across the matrix. AVX2 is retained to cut validation CPU cost while preserving scalar fallback and identical rejection rules.
+- Inline finalization at B=128 changed paired Wall p50 by -4.7% and p99 by -0.3%. `cuda_v2` keeps the inline policy.
+- SoA reduces per-item workspace from 19,040 B to 9,760 B relative to the staged AoS layout. AoSoA stays available as a comparison selector. For measured layout packing and p50/p95/p99, see the layout section of the report. NCU counters returned `ERR_NVGPUCTRPERM`; only static load-sector bounds and CUDA Event timings are available. [Profiler summary](v2_sm89_ncu.md)
+- The fused stages are retained for the compute and memory reductions. Same-batch high-B wall is constrained by CPU ECDHE, so a large kernel speedup can yield a small change in p50. The same-GPU direct V1 pair and independent V2 four-path run are archived. [V1/V2 pair](v2_ablation/v1_v2.csv) · [V2 overlap](v2_sm89_overlap.csv)

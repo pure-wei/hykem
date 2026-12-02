@@ -1,33 +1,12 @@
 #include "gpu_internal.hpp"
+#include "mlkem768_device.cuh"
 
 #include <cstdint>
 
 namespace hykem::gpu_detail {
 namespace {
 
-constexpr unsigned q = 3329;
-constexpr unsigned n = 256;
-constexpr unsigned k = 3;
-constexpr unsigned matrix_rate = 168;
-constexpr unsigned matrix_bytes = 3 * matrix_rate;
-constexpr unsigned noise_bytes = 128;
-constexpr unsigned noise_count = 2 * k + 1;
-constexpr unsigned cipher_polys = k + 1;
-using Coefficient = std::uint16_t;
-using Lane = std::uint64_t;
-
-// FIPS 203 Algorithms 7–14 and 17. Each work item owns all of its
-// intermediates. Thread and address selection use only public indices.
-struct Work {
-    unsigned char rho_prf[32];
-    Lane matrix_state[k * k][25];
-    unsigned char matrix_stream[k * k][matrix_bytes];
-    unsigned char noise_stream[noise_count][noise_bytes];
-    Coefficient matrix[k * k][n];
-    Coefficient public_ntt[k][n];
-    Coefficient noise[noise_count][n];
-    Coefficient product[cipher_polys][n];
-};
+using namespace mlkem768;
 
 __device__ __constant__ Lane round_constants[24] = {
     0x0000000000000001ULL, 0x0000000000008082ULL, 0x800000000000808aULL,
@@ -45,25 +24,6 @@ __device__ __constant__ unsigned rotations[24] = {
 __device__ __constant__ unsigned permutation[24] = {
     10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4, 15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1
 };
-
-__device__ __constant__ Coefficient zetas[128] = {
-    1, 1729, 2580, 3289, 2642, 630, 1897, 848,
-    1062, 1919, 193, 797, 2786, 3260, 569, 1746,
-    296, 2447, 1339, 1476, 3046, 56, 2240, 1333,
-    1426, 2094, 535, 2882, 2393, 2879, 1974, 821,
-    289, 331, 3253, 1756, 1197, 2304, 2277, 2055,
-    650, 1977, 2513, 632, 2865, 33, 1320, 1915,
-    2319, 1435, 807, 452, 1438, 2868, 1534, 2402,
-    2647, 2617, 1481, 648, 2474, 3110, 1227, 910,
-    17, 2761, 583, 2649, 1637, 723, 2288, 1100,
-    1409, 2662, 3281, 233, 756, 2156, 3015, 3050,
-    1703, 1651, 2789, 1789, 1847, 952, 1461, 2687,
-    939, 2308, 2437, 2388, 733, 2337, 268, 641,
-    1584, 2298, 2037, 3220, 375, 2549, 2090, 1645,
-    1063, 319, 2773, 757, 2099, 561, 2466, 2594,
-    2804, 1092, 403, 1026, 1143, 2150, 2775, 886,
-    1722, 1212, 1874, 1029, 2110, 2935, 885, 2154,
-};  // zetas[i] = 17^BitRev7(i) mod 3329
 
 template<class T, unsigned count>
 __device__ void wipe(T (&data)[count]) {
@@ -135,21 +95,19 @@ __device__ void digest(const unsigned char* input, unsigned length, unsigned cha
     wipe(state);
 }
 
-__device__ unsigned field(unsigned a) { return a % q; }
-
 __global__ void mlkem_hash(KernelArgs args) {
     const unsigned item = blockIdx.x;
     if (item >= *args.actual) return;
     auto& work = static_cast<Work*>(args.workspace)[item];
     unsigned char message[64];
     unsigned char key_and_seed[64];
-    const auto* ek = args.ek + item * mlkem768_ek_bytes;
-    const auto* coins = args.coins + item * mlkem768_secret_bytes;
+    const auto* ek = args.key(item);
+    const auto* coins = args.random(item);
     for (unsigned i = 0; i < 32; ++i) message[i] = coins[i];
     digest<136, 0x06>(ek, mlkem768_ek_bytes, message + 32, 32);  // SHA3-256
     digest<72, 0x06>(message, sizeof(message), key_and_seed, 64);  // SHA3-512
     for (unsigned i = 0; i < 32; ++i) {
-        args.ss[item * mlkem768_secret_bytes + i] = key_and_seed[i];
+        args.secret(item)[i] = key_and_seed[i];
         work.rho_prf[i] = key_and_seed[i + 32];
     }
     wipe(message);
@@ -160,7 +118,7 @@ __global__ void mlkem_matrix_xof(KernelArgs args) {
     const unsigned item = blockIdx.x, poly = threadIdx.x;
     if (item >= *args.actual || poly >= k * k) return;
     auto& work = static_cast<Work*>(args.workspace)[item];
-    const auto* rho = args.ek + (item + 1) * mlkem768_ek_bytes - 32;
+    const auto* rho = args.key(item) + mlkem768_ek_bytes - 32;
     unsigned char seed[34];
     for (unsigned i = 0; i < 32; ++i) seed[i] = rho[i];
     // FIPS 203 creates A[i,j] with indices (j,i). Encryption uses A^T.
@@ -218,7 +176,7 @@ __global__ void mlkem_noise_sample_decode(KernelArgs args) {
     const unsigned item = blockIdx.x;
     if (item >= *args.actual) return;
     auto& work = static_cast<Work*>(args.workspace)[item];
-    const auto* ek = args.ek + item * mlkem768_ek_bytes;
+    const auto* ek = args.key(item);
     for (unsigned i = threadIdx.x; i < noise_count * n; i += blockDim.x) {
         const auto bit = (work.noise_stream[i / n][i % n / 2] >> (4 * (i % 2))) & 15u;
         work.noise[i / n][i % n] = field(q + (bit & 1) + ((bit >> 1) & 1) -
@@ -284,16 +242,11 @@ __global__ void mlkem_intt(KernelArgs args) {
     poly[2 * pair + 1] = field(poly[2 * pair + 1] * 3303u);
 }
 
-template<unsigned bits>
-__device__ unsigned compress(unsigned a) {
-    return (((a << bits) + q / 2) / q) & ((1u << bits) - 1);
-}
-
 __global__ void mlkem_encode(KernelArgs args) {
     const unsigned item = blockIdx.x, out = blockIdx.y;
     if (item >= *args.actual) return;
     auto& work = static_cast<Work*>(args.workspace)[item];
-    auto* ct = args.ct + item * mlkem768_ct_bytes;
+    auto* ct = args.ciphertext(item);
     const auto* product = work.product[out];
     const auto* error = work.noise[k + out];
     if (out < k) {
@@ -305,7 +258,7 @@ __global__ void mlkem_encode(KernelArgs args) {
         }
         for (unsigned i = 0; i < 5; ++i) packed[i] = get_byte(&word, i);
     } else {
-        const auto* coins = args.coins + item * mlkem768_secret_bytes;
+        const auto* coins = args.random(item);
         for (unsigned pair = threadIdx.x; pair < n / 2; pair += blockDim.x) {
             const unsigned index = 2 * pair;
             const unsigned bits = coins[index / 8] >> (index % 8);
@@ -322,14 +275,22 @@ std::size_t cuda_workspace_stride() { return sizeof(Work); }
 
 void launch_cuda_baseline(KernelArgs args, unsigned grid, cudaStream_t stream,
                           const cudaEvent_t* phase_events, unsigned event_flags) {
+    mlkem_hash<<<grid, 1, 0, stream>>>(args);
+    require_cuda(cudaGetLastError(), "launch ML-KEM hash");
+    if (phase_events != nullptr) {
+        require_cuda(cudaEventRecordWithFlags(phase_events[0], stream, event_flags), "record kernel stage");
+    }
+    launch_cuda_after_hash(args, grid, stream, phase_events, event_flags);
+}
+
+void launch_cuda_after_hash(KernelArgs args, unsigned grid, cudaStream_t stream,
+                             const cudaEvent_t* phase_events, unsigned event_flags) {
     const auto record = [&](unsigned stage, const char* name) {
         require_cuda(cudaGetLastError(), name);
         if (phase_events != nullptr) {
             require_cuda(cudaEventRecordWithFlags(phase_events[stage], stream, event_flags), "record kernel stage");
         }
     };
-    mlkem_hash<<<grid, 1, 0, stream>>>(args);
-    record(0, "launch ML-KEM hash");
     mlkem_matrix_xof<<<grid, 32, 0, stream>>>(args);
     record(1, "launch ML-KEM matrix SHAKE");
     mlkem_matrix_sample<<<grid, 32, 0, stream>>>(args);
@@ -338,14 +299,25 @@ void launch_cuda_baseline(KernelArgs args, unsigned grid, cudaStream_t stream,
     record(3, "launch ML-KEM noise SHAKE");
     mlkem_noise_sample_decode<<<grid, 128, 0, stream>>>(args);
     record(4, "launch ML-KEM CBD and decoding");
+    launch_cuda_ntt_pipeline(args, grid, stream, phase_events ? phase_events + 5 : nullptr, event_flags);
+}
+
+void launch_cuda_ntt_pipeline(KernelArgs args, unsigned grid, cudaStream_t stream,
+                              const cudaEvent_t* phase_events, unsigned event_flags) {
+    const auto record = [&](unsigned stage, const char* name) {
+        require_cuda(cudaGetLastError(), name);
+        if (phase_events != nullptr) {
+            require_cuda(cudaEventRecordWithFlags(phase_events[stage], stream, event_flags), "record kernel stage");
+        }
+    };
     mlkem_ntt<<<dim3(grid, k), n / 2, 0, stream>>>(args);
-    record(5, "launch ML-KEM NTT");
+    record(0, "launch ML-KEM NTT");
     mlkem_multiply<<<dim3(grid, cipher_polys), n / 2, 0, stream>>>(args);
-    record(6, "launch ML-KEM NTT-domain multiplication");
+    record(1, "launch ML-KEM NTT-domain multiplication");
     mlkem_intt<<<dim3(grid, cipher_polys), n / 2, 0, stream>>>(args);
-    record(7, "launch ML-KEM inverse NTT");
+    record(2, "launch ML-KEM inverse NTT");
     mlkem_encode<<<dim3(grid, cipher_polys), n / 4, 0, stream>>>(args);
-    record(8, "launch ML-KEM compression and encoding");
+    record(3, "launch ML-KEM compression and encoding");
 }
 
 }  // namespace hykem::gpu_detail

@@ -90,14 +90,15 @@ enum class Path { cpu, sync, eager, graph };
 constexpr std::array paths{Path::cpu, Path::sync, Path::eager, Path::graph};
 constexpr std::array path_names{"cpu_avx2_mt", "gpu_sync", "gpu_overlap_eager", "gpu_overlap_graph"};
 
-const char* backend_name(GpuImplementation implementation) {
-    return implementation == GpuImplementation::cuda_baseline ? "cuda_baseline" : "cupqc_async";
-}
-
 GpuImplementation parse_backend(const std::string& name) {
-    if (name == "cuda_baseline") return GpuImplementation::cuda_baseline;
-    if (name == "cupqc_async") return GpuImplementation::cupqc_async;
-    throw std::invalid_argument("backend must be cuda_baseline or cupqc_async");
+    for (const auto implementation : {GpuImplementation::cuda_baseline, GpuImplementation::cupqc_async,
+                                      GpuImplementation::cuda_v2_transport, GpuImplementation::cuda_v2_validate,
+                                      GpuImplementation::cuda_v2_hash, GpuImplementation::cuda_v2_sampling, GpuImplementation::cuda_v2_ntt,
+                                      GpuImplementation::cuda_v2_soa, GpuImplementation::cuda_v2_aosoa,
+                                      GpuImplementation::cuda_v2}) {
+        if (name == gpu_implementation_name(implementation)) return implementation;
+    }
+    throw std::invalid_argument("unknown GPU backend: " + name);
 }
 
 struct Options {
@@ -131,7 +132,7 @@ Options options(int argc, char** argv) {
         throw std::invalid_argument("--batch must be in the frozen Group A matrix");
     }
     if ((result.profile && (!result.batch || result.diagnose || result.verify)) ||
-        (result.diagnose && (result.verify || result.implementation != GpuImplementation::cuda_baseline)) ||
+        (result.diagnose && (result.verify || result.implementation == GpuImplementation::cupqc_async)) ||
         (result.compare && (*result.compare == result.implementation || result.profile || result.diagnose || result.verify))) {
         throw std::invalid_argument("incompatible profiling or comparison options");
     }
@@ -243,12 +244,14 @@ Shares make_shares(unsigned count) {
 struct Timing {
     double wall = 0, pre = 0, x = 0, cpu_kem = 0, g = 0, h2d = 0, kernel = 0, d2h = 0;
     double kdf = 0, post = 0, submit = 0, wait = 0, cleanse = 0;
+    double validation = 0, pack = 0, reuse_wait = 0, clean_fence = 0;
 };
 
 double us(std::uint64_t ns) { return static_cast<double>(ns) / 1000; }
 
 Timing run_batch(Path path, Workers& workers, GpuBackend& gpu, std::uint64_t id,
-                 const Bytes* shares, unsigned count, std::vector<ServerResult>* verified = nullptr) {
+                 const Bytes* shares, unsigned count, GpuImplementation implementation,
+                 std::vector<ServerResult>* verified = nullptr) {
     const Timer wall;
     Timing timing;
     if (verified != nullptr) verified->resize(count);
@@ -285,10 +288,26 @@ Timing run_batch(Path path, Workers& workers, GpuBackend& gpu, std::uint64_t id,
     std::vector<Item> items(count);
     Bytes ek(count * mlkem768_ek_bytes), ct(count * mlkem768_ct_bytes);
     SecretBytes ss(count * mlkem768_secret_bytes);
-    workers.run(count, [&](std::size_t i) {
-        items[i].peer = decode_share(group, ShareRole::client, shares[i]);
-        std::copy(items[i].peer.kem.begin(), items[i].peer.kem.end(), ek.data() + i * mlkem768_ek_bytes);
-    });
+    const bool compact = uses_compact_transport(implementation);
+    if (compact) {
+        // Group A uses EK first. Pack while checking wire length, without
+        // dispatching workers or allocating a second copy of each EK.
+        const auto& definition = spec(group);
+        for (unsigned i = 0; i < count; ++i) {
+            const auto& share = shares[i];
+            if (share.size() != definition.client_share_bytes) {
+                throw std::invalid_argument("incorrect RFC 10024 share length");
+            }
+            const auto* split = share.data() + mlkem768_ek_bytes;
+            std::copy(share.data(), split, ek.data() + i * mlkem768_ek_bytes);
+            items[i].peer.ecdhe.assign(split, share.data() + share.size());
+        }
+    } else {
+        workers.run(count, [&](std::size_t i) {
+            items[i].peer = decode_share(group, ShareRole::client, shares[i]);
+            std::copy(items[i].peer.kem.begin(), items[i].peer.kem.end(), ek.data() + i * mlkem768_ek_bytes);
+        });
+    }
     timing.pre = us(wall.elapsed_ns());
 
     const auto x25519 = [&] {
@@ -315,11 +334,14 @@ Timing run_batch(Path path, Workers& workers, GpuBackend& gpu, std::uint64_t id,
     timing.d2h = dev.d2h_us;
     timing.g = dev.h2d_us + dev.launch_us + dev.d2h_us;
     timing.cleanse = dev.cleanse_us;
+    timing.validation = dev.validation_us;
+    timing.pack = dev.pack_us + (compact ? timing.pre : 0);
+    timing.reuse_wait = dev.reuse_wait_us;
 
     // Each worker can encode its completed response immediately after HKDF.
     std::vector<double> kdf(count);
     const Timer finalize;
-    workers.run(count, [&](std::size_t i) {
+    const auto finish_item = [&](std::size_t i) {
         const Timer phase;
         const auto& item = items[i];
         SecretBytes kem_secret(mlkem768_secret_bytes);
@@ -330,15 +352,30 @@ Timing run_batch(Path path, Workers& workers, GpuBackend& gpu, std::uint64_t id,
         const auto* first = ct.data() + i * mlkem768_ct_bytes;
         auto share = encode_share(group, ShareRole::server, item.server_ec, Bytes(first, first + mlkem768_ct_bytes));
         if (verified != nullptr) (*verified)[i] = {std::move(share), std::move(shared), std::move(derived)};
-    });
+    };
+    // The default V2 route also finalizes the largest bucket on the caller thread.
+    const bool inline_finalize = compact && (count <= 64 || implementation == GpuImplementation::cuda_v2);
+    if (inline_finalize) {
+        for (unsigned i = 0; i < count; ++i) finish_item(i);
+    } else {
+        workers.run(count, finish_item);
+    }
     std::vector<Item>().swap(items);
     Bytes().swap(ek);
     Bytes().swap(ct);
     ss = SecretBytes();
     const auto finalize_us = us(finalize.elapsed_ns());
+    if (compact) {
+        // The ABI itself returns without waiting for device cleanup. Charge
+        // any remainder to the same measured batch after host work overlaps it.
+        const Timer fence;
+        gpu.drain_cleanup();
+        timing.clean_fence = us(fence.elapsed_ns());
+    }
     timing.wall = us(wall.elapsed_ns());
-    for (const auto phase : kdf) timing.kdf += phase / workers.parallelism(count);
-    timing.post = finalize_us - timing.kdf + timing.cleanse;
+    const auto final_workers = inline_finalize ? 1 : workers.parallelism(count);
+    for (const auto phase : kdf) timing.kdf += phase / final_workers;
+    timing.post = finalize_us - timing.kdf + timing.cleanse + timing.clean_fence;
     return timing;
 }
 
@@ -361,7 +398,7 @@ void summarize(std::ostream& out, Path path, GpuImplementation implementation, u
     for (const auto& t : samples) latencies.push_back(t.wall);
     std::sort(latencies.begin(), latencies.end());
     out << spec(group).name << ',' << path_names[static_cast<unsigned>(path)] << ','
-        << (path == Path::cpu ? "liboqs_avx2" : backend_name(implementation))
+        << (path == Path::cpu ? "liboqs_avx2" : gpu_implementation_name(implementation))
         << ',' << batch << ",\"" << cpus << "\"," << round << ',' << order << ',' << samples.size() << ','
         << round_wall << ',' << mean(&Timing::wall)
         << ',' << quantile(latencies, .50) << ',' << quantile(latencies, .95) << ',' << quantile(latencies, .99)
@@ -369,7 +406,9 @@ void summarize(std::ostream& out, Path path, GpuImplementation implementation, u
         << ',' << mean(&Timing::pre) << ',' << mean(&Timing::x) << ',' << mean(&Timing::cpu_kem)
         << ',' << mean(&Timing::g) << ',' << mean(&Timing::h2d) << ',' << mean(&Timing::kernel)
         << ',' << mean(&Timing::d2h) << ',' << mean(&Timing::kdf) << ',' << mean(&Timing::post)
-        << ',' << mean(&Timing::submit) << ',' << mean(&Timing::wait) << ',' << mean(&Timing::cleanse) << '\n';
+        << ',' << mean(&Timing::submit) << ',' << mean(&Timing::wait) << ',' << mean(&Timing::cleanse)
+        << ',' << mean(&Timing::validation) << ',' << mean(&Timing::pack) << ',' << mean(&Timing::reuse_wait)
+        << ',' << mean(&Timing::clean_fence) << '\n';
 }
 
 void measure(const Options& opts, const Config& config, Workers& workers, std::ostream& out) {
@@ -384,14 +423,14 @@ void measure(const Options& opts, const Config& config, Workers& workers, std::o
     }
     out << "group,path,implementation,batch,cpu_affinity,round,order,batches,round_wall_us,wall_mean_us,"
            "p50_us,p95_us,p99_us,requests_per_s,t_pre_us,t_x_us,t_cpu_kem_us,t_g_us,h2d_us,"
-           "kernel_us,d2h_us,t_k_us,t_post_us,gpu_submit_us,gpu_wait_us,cleanse_us\n";
+           "kernel_us,d2h_us,t_k_us,t_post_us,gpu_submit_us,gpu_wait_us,cleanse_us,validation_us,layout_pack_us,reuse_wait_us,clean_fence_us\n";
     std::uint64_t id = 0;
     for (const auto batch : config.buckets) {
         if (opts.batch && batch != *opts.batch) continue;
         const auto warm = make_shares(batch * config.warmup);
         for (const auto& route : routes) {
             for (unsigned b = 0; b < config.warmup; ++b) {
-                run_batch(route.path, workers, *route.backend, ++id, warm.data() + b * batch, batch);
+                run_batch(route.path, workers, *route.backend, ++id, warm.data() + b * batch, batch, route.implementation);
             }
         }
         for (unsigned round = 1; round <= config.rounds; ++round) {
@@ -405,7 +444,7 @@ void measure(const Options& opts, const Config& config, Workers& workers, std::o
                 const Timer timer;
                 for (unsigned b = 0; b < config.batches; ++b) {
                     samples[b] = run_batch(route.path, workers, *route.backend, ++id,
-                                           input.data() + b * batch, batch);
+                                           input.data() + b * batch, batch, route.implementation);
                 }
                 const auto elapsed = us(timer.elapsed_ns());
                 summarize(out, route.path, route.implementation, batch, round, ++order, config.cpus, elapsed, samples);
@@ -417,7 +456,7 @@ void measure(const Options& opts, const Config& config, Workers& workers, std::o
 void verify(const Options& opts, const Config& config, Workers& workers) {
     GpuBackend gpu(opts.implementation, config.buckets);
     for (const auto path : paths) {
-        for (const unsigned batch : {1u, 17u}) {
+        for (const unsigned batch : {1u, 17u, 128u}) {
             std::vector<ClientState> clients;
             Shares shares;
             std::vector<ServerResult> server;
@@ -425,7 +464,7 @@ void verify(const Options& opts, const Config& config, Workers& workers) {
                 clients.push_back(generate_client(group, Backend::liboqs));
                 shares.push_back(clients.back().share);
             }
-            run_batch(path, workers, gpu, static_cast<unsigned>(path), shares.data(), batch, &server);
+            run_batch(path, workers, gpu, static_cast<unsigned>(path), shares.data(), batch, opts.implementation, &server);
             for (unsigned i = 0; i < batch; ++i) {
                 const auto client = finish(group, Backend::liboqs, std::move(clients[i]), server[i].share);
                 if (!(client.shared_secret == server[i].shared_secret) || !(client.derived_key == server[i].derived_key)) {
@@ -434,7 +473,7 @@ void verify(const Options& opts, const Config& config, Workers& workers) {
             }
         }
     }
-    std::cout << "Four hybrid paths passed client/server round trips at B=1 and B=17\n";
+    std::cout << "Four hybrid paths passed client/server round trips at B=1, B=17 and B=128\n";
 }
 
 void check_cuda(cudaError_t result) {
@@ -444,8 +483,10 @@ void check_cuda(cudaError_t result) {
 void diagnose(const Options& opts, const Config& config, std::ostream& out) {
     GpuBackend gpu(opts.implementation, config.buckets, opts.diagnose);
     if (opts.diagnose) {
-        out << "batch,replay,h2d_us,kernel_us,d2h_us,wall_to_wipe_us,cleanse_us";
-        for (const auto* name : cuda_stage_names) out << ',' << name << "_us";
+        out << "batch,replay,h2d_us,kernel_us,d2h_us,wall_to_wipe_us,cleanse_us,device_clean_us";
+        for (std::size_t i = 0; i < gpu_stage_count(opts.implementation); ++i) {
+            out << ',' << gpu_stage_name(opts.implementation, i) << "_us";
+        }
         out << '\n';
     }
     std::uint64_t id = 0;
@@ -462,7 +503,8 @@ void diagnose(const Options& opts, const Config& config, std::ostream& out) {
         const auto run = [&] {
             const auto token = gpu.submit_batch(++id, ek.data(), ek.size(), batch,
                                                opts.diagnose ? GpuExecution::graph : GpuExecution::eager);
-            return gpu.wait_batch(token, ct.data(), ct.size(), ss.data(), ss.size());
+            const auto times = gpu.wait_batch(token, ct.data(), ct.size(), ss.data(), ss.size());
+            return std::make_pair(times, opts.diagnose ? gpu.device_cleanup_us(token) : 0);
         };
         for (unsigned i = 0; i < config.warmup; ++i) run();
         if (opts.profile) {
@@ -471,10 +513,12 @@ void diagnose(const Options& opts, const Config& config, std::ostream& out) {
             check_cuda(cudaProfilerStop());
         } else {
             for (unsigned i = 0; i < config.diagnostic_batches; ++i) {
-                const auto t = run();
+                const auto [t, device_clean] = run();
                 out << batch << ',' << i + 1 << ',' << t.h2d_us << ',' << t.launch_us << ','
-                    << t.d2h_us << ',' << t.wall_us << ',' << t.cleanse_us;
-                for (const auto phase : t.stages_us) out << ',' << phase;
+                    << t.d2h_us << ',' << t.wall_us << ',' << t.cleanse_us << ',' << device_clean;
+                for (std::size_t phase = 0; phase < gpu_stage_count(opts.implementation); ++phase) {
+                    out << ',' << t.stages_us[phase];
+                }
                 out << '\n';
             }
         }
@@ -486,7 +530,7 @@ void diagnose(const Options& opts, const Config& config, std::ostream& out) {
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
-            std::cout << "Options: --config FILE --output CSV --batch N --backend cuda_baseline|cupqc_async "
+            std::cout << "Options: --config FILE --output CSV --batch N --backend cuda_baseline|cuda_v2|cupqc_async "
                          "--compare BACKEND --verify --diagnose --profile\n";
             return 0;
         }

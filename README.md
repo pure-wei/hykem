@@ -85,3 +85,17 @@ python3 scripts/profile_ncu.py --bench build-v1/bench_hybrid_overlap \
 ```
 
 `cuda_baseline` 是默认 GPU 实现。使用兼容的 CUDA Toolkit 和 `-DCUPQC_ROOT=/path/to/sdk` 构建后，可以选用 `--backend cupqc_async`，或用 `--compare cupqc_async` 在同轮比较两种实现。RTX 5090 构建使用支持 Blackwell 的 CUDA Toolkit 和 `-DCMAKE_CUDA_ARCHITECTURES=120`。CPU 绑核配置见 [bench_v1.conf](configs/bench_v1.conf)。优化及复测流程见 [HyKEM kernel 优化技能](.agent/skills/hykem-kernel-opt/SKILL.md)，实测见 [sm_89 报告](results/v1_sm89_report.md)。
+
+## Group A V2
+
+```bash
+cmake -S . -B build-v2 -DCMAKE_CUDA_ARCHITECTURES=89 -DHYKEM_TEST_CUDA=ON
+cmake --build build-v2 --parallel
+ctest --test-dir build-v2 --output-on-failure
+taskset -c 0,2,4,6 build-v2/bench_hybrid_overlap --backend cuda_v2 \
+    --output results/v2_sm89_overlap.csv
+python3 scripts/profile_ncu.py --bench build-v2/bench_hybrid_overlap --backend cuda_v2 \
+    --batch 1 --batch 16 --batch 64 --batch 128 --events --output results/v2_sm89_ncu.md
+```
+
+`cuda_v2` 使用紧凑 SoA、warp Keccak、融合采样和 shared-memory NTT。V1 对照仍可以通过 `--backend cuda_baseline` 运行。将 `--compare cuda_v2` 加到 V1 命令可在同轮对照。布局消融使用 `--backend cuda_v2_soa --compare cuda_v2_aosoa`。冻结矩阵、性能和诊断结果见 [V2 报告](results/v2_sm89_report.md) 与 [kernel ledger](results/kernel_ledger.md)。
