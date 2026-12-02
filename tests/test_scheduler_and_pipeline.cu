@@ -118,6 +118,75 @@ void check_timeout_and_fallback(CpuWorkers& workers, GpuBackend& gpu, const Byte
     for (const auto& r : results) require(r.status==CompletionStatus::success,"SLA route produced invalid output");
 }
 
+void check_full_gpu(CpuWorkers& workers, const Bytes& share) {
+    GpuBackend gpu(GpuImplementation::cuda_v2, {1,4,8}, false, GpuOffloadMode::full_hybrid);
+    auto cfg = options(SchedulingPolicy::sla_full_gpu);
+    cfg.max_wait_us = cfg.p99_sla_us;
+    cfg.cpu_batch = 1;
+    HybridScheduler scheduler(workers, &gpu, model(), cfg);
+    std::vector<ScheduledResult> results;
+    const auto receive = [&](ScheduledResult r) { results.push_back(std::move(r)); };
+    scheduler.submit(group, share, Clock::now(), receive);
+    scheduler.drain();
+    require(results.size() == 1 && results[0].status == CompletionStatus::success && !results[0].token,
+            "full GPU policy failed low-load CPU fallback");
+    results.clear();
+
+    std::vector<ClientState> clients;
+    std::vector<RequestId> ids;
+    for (unsigned i = 0; i < 15; ++i) {
+        clients.push_back(generate_client(group, Backend::liboqs));
+        auto wire = clients.back().share;
+        if (i == 0) std::fill(wire.begin() + mlkem768_ek_bytes, wire.end(), 0);
+        ids.push_back(scheduler.submit(group, std::move(wire), Clock::now(), receive));
+    }
+    scheduler.poll();
+    require(scheduler.stats().peak_in_flight == 2 && scheduler.stats().gpu_requests == 15,
+            "full GPU policy failed dual-slot admission or lost its tail batch");
+    require(scheduler.cancel(ids.back()), "failed to cancel full GPU request");
+    scheduler.drain();
+    require(results.size() == clients.size(), "full GPU policy lost completions");
+    for (auto& r : results) {
+        require(r.token && gpu.slot_is_clean(*r.token), "full GPU scheduler published before cleansing");
+        if (r.id == ids.front()) {
+            require(r.status == CompletionStatus::failed && !r.result, "full GPU accepted low-order X25519");
+        } else if (r.id == ids.back()) {
+            require(r.status == CompletionStatus::cancelled && !r.result, "full GPU returned cancelled secrets");
+        } else {
+            require(r.status == CompletionStatus::success && r.result, "full GPU valid request failed");
+            const auto client = finish(group, Backend::liboqs, std::move(clients[r.id - ids.front()]), r.result->share);
+            require(client.shared_secret == r.result->shared_secret && client.derived_key == r.result->derived_key,
+                    "full GPU scheduler round-trip mismatch");
+        }
+    }
+}
+
+void check_rejected_batch_fallback(CpuWorkers& workers, const Bytes& share) {
+    GpuBackend gpu(GpuImplementation::cuda_v2, {1,4,8}, false, GpuOffloadMode::full_hybrid);
+    auto cfg = options(SchedulingPolicy::sla_full_gpu);
+    cfg.max_wait_us = cfg.p99_sla_us;
+    cfg.cpu_batch = 1;
+    HybridScheduler scheduler(workers, &gpu, model(), cfg);
+    std::vector<ScheduledResult> results;
+    for (unsigned i = 0; i < 16; ++i) {
+        auto wire = share;
+        if (i % 8 == 7) {
+            wire[1] |= 0xf0;
+            wire[2] = 0xff;
+        }
+        scheduler.submit(group, std::move(wire), Clock::now(),
+                         [&](ScheduledResult r) { results.push_back(std::move(r)); });
+    }
+    scheduler.drain();
+    require(results.size() == 16 && scheduler.stats().gpu_requests == 0,
+            "a rejected public key batch returned to the GPU");
+    for (unsigned i = 0; i < results.size(); ++i) {
+        const auto& r = results[i];
+        const auto expected = i % 8 == 7 ? CompletionStatus::failed : CompletionStatus::success;
+        require(r.id == i + 1 && !r.token && r.status == expected, "CPU public key fallback did not preserve FIFO");
+    }
+}
+
 void check_tls(CpuWorkers& workers, GpuBackend& gpu, const char* certs) {
     using namespace std::chrono_literals;
     const TlsBioContexts contexts("X25519MLKEM768",certs);
@@ -159,6 +228,8 @@ int main(int argc, char** argv) {
         check_gpu_tokens(gpu, ek);
         check_pipeline(workers,gpu);
         check_timeout_and_fallback(workers,gpu,public_key.share);
+        check_full_gpu(workers,public_key.share);
+        check_rejected_batch_fallback(workers,public_key.share);
         check_tls(workers,gpu,argv[1]);
         std::cout << "scheduler and pipeline checks passed\n";
     } catch (const std::exception& e) {

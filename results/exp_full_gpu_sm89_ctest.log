@@ -1,0 +1,27 @@
+Test project build-full
+      Start  1: spec_and_kat
+ 1/11 Test  #1: spec_and_kat .....................   Passed    0.00 sec
+      Start  2: diff_backends
+ 2/11 Test  #2: diff_backends ....................   Passed    0.16 sec
+      Start  3: tls_handshake
+ 3/11 Test  #3: tls_handshake ....................   Passed    0.01 sec
+      Start  4: pytest
+ 4/11 Test  #4: pytest ...........................   Passed    0.64 sec
+      Start  5: gpu_x25519
+ 5/11 Test  #5: gpu_x25519 .......................   Passed    0.39 sec
+      Start  6: gpu_mlkem_graph
+ 6/11 Test  #6: gpu_mlkem_graph ..................   Passed    1.71 sec
+      Start  7: gpu_hybrid_overlap
+ 7/11 Test  #7: gpu_hybrid_overlap ...............   Passed    0.23 sec
+      Start  8: gpu_hybrid_overlap_v2
+ 8/11 Test  #8: gpu_hybrid_overlap_v2 ............   Passed    0.22 sec
+      Start  9: gpu_hybrid_overlap_full
+ 9/11 Test  #9: gpu_hybrid_overlap_full ..........   Passed    0.20 sec
+      Start 10: scheduler_and_pipeline
+10/11 Test #10: scheduler_and_pipeline ...........   Passed    0.30 sec
+      Start 11: gpu_transfer_lifecycle
+11/11 Test #11: gpu_transfer_lifecycle ...........   Passed    0.18 sec
+
+100% tests passed, 0 tests failed out of 11
+
+Total Test time (real) =   4.05 sec

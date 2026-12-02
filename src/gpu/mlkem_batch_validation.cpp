@@ -17,7 +17,7 @@ constexpr unsigned coefficient_bytes = ek_bytes - 32;
 
 #ifdef HYKEM_AVX2_VALIDATION
 __attribute__((target("avx2")))
-bool canonical_avx2(const unsigned char* keys, unsigned count) {
+bool canonical_avx2(const unsigned char* keys, unsigned count, std::size_t stride) {
     const auto unpack = _mm256_setr_epi8(
         0, 1, 1, 2, 3, 4, 4, 5, 6, 7, 7, 8, 9, 10, 10, 11,
         0, 1, 1, 2, 3, 4, 4, 5, 6, 7, 7, 8, 9, 10, 10, 11);
@@ -26,7 +26,7 @@ bool canonical_avx2(const unsigned char* keys, unsigned count) {
     auto invalid = _mm256_setzero_si256();
     for (unsigned item = 0; item < count; ++item) {
         for (unsigned offset = 0; offset < coefficient_bytes; offset += 24) {
-            const auto* key = keys + item * ek_bytes + offset;
+            const auto* key = keys + item * stride + offset;
             // Each 16-byte load consumes 12 coefficient bytes. The final
             // load can safely read four extra bytes from the public rho.
             const auto block = _mm256_loadu2_m128i(reinterpret_cast<const __m128i*>(key + 12),
@@ -43,15 +43,15 @@ bool canonical_avx2(const unsigned char* keys, unsigned count) {
 
 }  // namespace
 
-void validate_mlkem768_batch(const unsigned char* keys, unsigned count) {
+void validate_mlkem768_batch(const unsigned char* keys, unsigned count, std::size_t stride) {
 #ifdef HYKEM_AVX2_VALIDATION
     if (__builtin_cpu_supports("avx2")) {
-        if (!canonical_avx2(keys, count)) throw std::invalid_argument("non-canonical ML-KEM encapsulation key");
+        if (!canonical_avx2(keys, count, stride)) throw std::invalid_argument("non-canonical ML-KEM encapsulation key");
         return;
     }
 #endif
     for (unsigned item = 0; item < count; ++item) {
-        validate_kem_public_key(group, keys + item * ek_bytes, ek_bytes);
+        validate_kem_public_key(group, keys + item * stride, ek_bytes);
     }
 }
 

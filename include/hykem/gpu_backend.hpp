@@ -36,10 +36,36 @@ inline constexpr bool uses_compact_transport(GpuImplementation implementation) {
     return implementation != GpuImplementation::cuda_baseline && implementation != GpuImplementation::cupqc_async;
 }
 enum class GpuExecution { eager, graph };
+enum class GpuOffloadMode { split_mlkem, full_hybrid };
 
 inline constexpr std::size_t mlkem768_ek_bytes = 1184;
 inline constexpr std::size_t mlkem768_ct_bytes = 1088;
 inline constexpr std::size_t mlkem768_secret_bytes = 32;
+inline constexpr std::size_t x25519_bytes = 32;
+
+struct FullGpuResult {
+    std::array<unsigned char, mlkem768_ct_bytes> kem_ciphertext;
+    std::array<unsigned char, mlkem768_secret_bytes> kem_secret;
+    std::array<unsigned char, x25519_bytes> server_ecdhe_pub;
+    std::array<unsigned char, x25519_bytes> ecdhe_secret;
+    unsigned char ecdhe_ok;
+    std::array<unsigned char, 31> reserved;
+};
+
+class FullGpuOutputs {
+public:
+    explicit FullGpuOutputs(std::size_t count) : records_(count) {}
+    ~FullGpuOutputs();
+    FullGpuOutputs(const FullGpuOutputs&) = delete;
+    FullGpuOutputs& operator=(const FullGpuOutputs&) = delete;
+    void cleanse_secrets(std::size_t i) noexcept;
+    const FullGpuResult& operator[](std::size_t i) const { return records_[i]; }
+
+private:
+    friend class GpuBackend;
+    std::vector<FullGpuResult> records_;
+};
+
 inline constexpr std::array<const char*, 9> cuda_stage_names{
     "hash", "matrix_xof", "matrix_sample", "noise_xof", "noise_sample_decode",
     "ntt", "multiply", "intt", "encode"
@@ -84,6 +110,9 @@ struct GpuBatchTimes : GpuTransferTimes {
     double launch_outer_us = 0;
     double graph_front_us = 0;
     double graph_tail_us = 0;
+    double mlkem_us = 0;
+    double x25519_us = 0;
+    double branch_overlap_us = 0;
 };
 
 struct SlotBuffer {
@@ -124,7 +153,8 @@ class GpuBackend {
 public:
     GpuBackend(std::size_t bytes_per_slot, HostMemory memory);
     GpuBackend(GpuImplementation implementation, const std::vector<unsigned>& buckets,
-               bool measure_kernel_stages = false);
+               bool measure_kernel_stages = false, GpuOffloadMode mode = GpuOffloadMode::split_mlkem,
+               bool measure_graph_branches = false);
     ~GpuBackend();
     GpuBackend(const GpuBackend&) = delete;
     GpuBackend& operator=(const GpuBackend&) = delete;
@@ -142,6 +172,14 @@ public:
     GpuBatchTimes wait_batch(GpuRequest request, unsigned char* ct, std::size_t ct_bytes,
                              unsigned char* ss, std::size_t ss_bytes);
 
+    // Records are Group A wire shares (ML-KEM key followed by X25519 public key).
+    // Outputs must have exactly actual_batch records. The caller rejects any
+    // item with ecdhe_ok == 0 before consuming its secrets.
+    GpuRequest submit_full_batch(std::uint64_t batch_id, const unsigned char* shares,
+                                 std::size_t share_bytes, unsigned actual_batch);
+    GpuBatchTimes wait_full_batch(GpuRequest request, FullGpuOutputs& outputs);
+    GpuOffloadMode offload_mode() const;
+
     // Charge outstanding asynchronous cleanup to round throughput or shutdown.
     void drain_cleanup();
     bool batch_ready(GpuRequest request) const;
@@ -158,6 +196,8 @@ private:
     struct BatchState;
     GpuRequest submit_batch_impl(std::uint64_t batch_id, const unsigned char* ek, std::size_t ek_bytes,
                                  unsigned actual_batch, GpuExecution execution, const unsigned char* test_coins);
+    GpuBatchTimes wait_batch_impl(GpuRequest request, unsigned char* ct, std::size_t ct_bytes,
+                                  unsigned char* ss, std::size_t ss_bytes, FullGpuOutputs* full);
     SlotBuffer& acquire(std::uint64_t id);
     SlotBuffer& pending(GpuRequest request);
     const SlotBuffer& pending(GpuRequest request) const;

@@ -86,10 +86,10 @@ std::vector<int> cpu_affinity(const std::string& list) {
     return cpus;
 }
 
-enum class Path { cpu, sync, eager, graph };
+enum class Path { cpu, sync, eager, graph, full };
 
 constexpr std::array paths{Path::cpu, Path::sync, Path::eager, Path::graph};
-constexpr std::array path_names{"cpu_avx2_mt", "gpu_sync", "gpu_overlap_eager", "gpu_overlap_graph"};
+constexpr std::array path_names{"cpu_avx2_mt", "gpu_sync", "gpu_overlap_eager", "gpu_overlap_graph", "gpu_full_graph"};
 
 GpuImplementation parse_backend(const std::string& name) {
     for (const auto implementation : {GpuImplementation::cuda_baseline, GpuImplementation::cupqc_async,
@@ -105,7 +105,7 @@ GpuImplementation parse_backend(const std::string& name) {
 struct Options {
     std::string config = HYKEM_V1_CONFIG;
     std::string workers_config = HYKEM_V3_WORKERS;
-    bool phase_events = false;
+    bool phase_events = false, full_offload = false, branch_events = false;
     std::string output;
     std::optional<unsigned> batch;
     GpuImplementation implementation = GpuImplementation::cuda_baseline;
@@ -117,7 +117,9 @@ Options options(int argc, char** argv) {
     Options result;
     for (int i = 1; i < argc; ++i) {
         const std::string flag = argv[i];
-        if (flag == "--phase-events") result.phase_events = true;
+        if (flag == "--full-offload") result.full_offload = true;
+        else if (flag == "--branch-events") result.branch_events = true;
+        else if (flag == "--phase-events") result.phase_events = true;
         else if (flag == "--diagnose") result.diagnose = true;
         else if (flag == "--profile") result.profile = true;
         else if (flag == "--verify") result.verify = true;
@@ -132,6 +134,13 @@ Options options(int argc, char** argv) {
             else if (flag == "--compare") result.compare = parse_backend(value);
             else throw std::invalid_argument("unknown option: " + flag);
         }
+    }
+    if (result.branch_events && (!result.full_offload || result.verify)) {
+        throw std::invalid_argument("--branch-events requires a timed --full-offload run");
+    }
+    if (result.full_offload && (result.compare || result.diagnose || result.profile ||
+                                result.implementation != GpuImplementation::cuda_v2)) {
+        throw std::invalid_argument("--full-offload requires --backend cuda_v2 and no --compare/--diagnose/--profile");
     }
     if (result.batch && std::find(frozen.begin(), frozen.end(), *result.batch) == frozen.end()) {
         throw std::invalid_argument("--batch must be in the frozen Group A matrix");
@@ -169,14 +178,83 @@ struct Timing {
     double kdf = 0, post = 0, submit = 0, wait = 0, cleanse = 0;
     double validation = 0, pack = 0, reuse_wait = 0, clean_fence = 0;
     std::array<double, 4> stages{};
+    double mlkem = 0, x25519 = 0, branch_overlap = 0;
     double x_service = 0, x_dispatch = 0, kernel_outer = 0, graph_front = 0, graph_tail = 0;
 };
 
 double us(std::uint64_t ns) { return static_cast<double>(ns) / 1000; }
 
+void record_gpu(Timing& timing, const GpuBatchTimes& dev, bool compact) {
+    timing.h2d = dev.h2d_us;
+    timing.kernel = dev.launch_us;
+    timing.d2h = dev.d2h_us;
+    timing.g = dev.h2d_us + dev.launch_outer_us + dev.d2h_us;
+    timing.kernel_outer = dev.launch_outer_us;
+    timing.graph_front = dev.graph_front_us;
+    timing.graph_tail = dev.graph_tail_us;
+    timing.mlkem = dev.mlkem_us;
+    timing.x25519 = dev.x25519_us;
+    timing.branch_overlap = dev.branch_overlap_us;
+    std::copy_n(dev.stages_us.begin(), timing.stages.size(), timing.stages.begin());
+    timing.cleanse = dev.cleanse_us;
+    timing.validation = dev.validation_us;
+    timing.pack = dev.pack_us + (compact ? timing.pre : 0);
+    timing.reuse_wait = dev.reuse_wait_us;
+}
+
+Timing run_full_batch(GpuBackend& gpu, std::uint64_t id, const Bytes* shares, unsigned count,
+                      std::vector<ServerResult>* verified) {
+    const Timer wall;
+    Timing t;
+    if (verified) verified->resize(count);
+    std::optional<Timer> finalize;
+    {
+        const auto stride = spec(group).client_share_bytes;
+        Bytes wire(count * stride);
+        FullGpuOutputs results(count);
+        for (unsigned i = 0; i < count; ++i) {
+            if (shares[i].size() != stride) throw std::invalid_argument("incorrect RFC 10024 share length");
+            std::memcpy(wire.data() + i * stride, shares[i].data(), stride);
+        }
+        t.pre = us(wall.elapsed_ns());
+        const Timer submit;
+        const auto request = gpu.submit_full_batch(id, wire.data(), wire.size(), count);
+        t.submit = us(submit.elapsed_ns());
+        const Timer wait;
+        const auto dev = gpu.wait_full_batch(request, results);
+        t.wait = us(wait.elapsed_ns());
+        record_gpu(t, dev, true);
+        finalize.emplace();
+        for (unsigned i = 0; i < count; ++i) {
+            const auto& r = results[i];
+            if (!r.ecdhe_ok) throw std::invalid_argument("X25519 rejected all-zero shared secret");
+            const Timer kdf;
+            SecretBytes x(x25519_bytes), k(mlkem768_secret_bytes);
+            std::memcpy(x.data(), r.ecdhe_secret.data(), x.size());
+            std::memcpy(k.data(), r.kem_secret.data(), k.size());
+            results.cleanse_secrets(i);
+            auto shared = combine_shared_secret(group, x, k);
+            auto derived = derive_hybrid_key(shared);
+            t.kdf += us(kdf.elapsed_ns());
+            auto share = encode_share(group, ShareRole::server,
+                Bytes(r.server_ecdhe_pub.begin(), r.server_ecdhe_pub.end()),
+                Bytes(r.kem_ciphertext.begin(), r.kem_ciphertext.end()));
+            if (verified) (*verified)[i] = {std::move(share), std::move(shared), std::move(derived)};
+        }
+    }
+    const auto finalize_us = us(finalize->elapsed_ns());
+    const Timer fence;
+    gpu.drain_cleanup();
+    t.clean_fence = us(fence.elapsed_ns());
+    t.post = finalize_us - t.kdf + t.cleanse + t.clean_fence;
+    t.wall = us(wall.elapsed_ns());
+    return t;
+}
+
 Timing run_batch(Path path, CpuWorkers& workers, GpuBackend& gpu, std::uint64_t id,
                  const Bytes* shares, unsigned count, GpuImplementation implementation,
                  std::vector<ServerResult>* verified = nullptr) {
+    if (path == Path::full) return run_full_batch(gpu, id, shares, count, verified);
     const Timer wall;
     Timing timing;
     if (verified != nullptr) verified->resize(count);
@@ -260,18 +338,7 @@ Timing run_batch(Path path, CpuWorkers& workers, GpuBackend& gpu, std::uint64_t 
     const Timer wait;
     const auto dev = gpu.wait_batch(request, ct.data(), ct.size(), ss.data(), ss.size());
     timing.wait = us(wait.elapsed_ns());
-    timing.h2d = dev.h2d_us;
-    timing.kernel = dev.launch_us;
-    timing.d2h = dev.d2h_us;
-    timing.g = dev.h2d_us + dev.launch_outer_us + dev.d2h_us;
-    timing.kernel_outer = dev.launch_outer_us;
-    timing.graph_front = dev.graph_front_us;
-    timing.graph_tail = dev.graph_tail_us;
-    std::copy_n(dev.stages_us.begin(), timing.stages.size(), timing.stages.begin());
-    timing.cleanse = dev.cleanse_us;
-    timing.validation = dev.validation_us;
-    timing.pack = dev.pack_us + (compact ? timing.pre : 0);
-    timing.reuse_wait = dev.reuse_wait_us;
+    record_gpu(timing, dev, compact);
 
     // Each worker can encode its completed response immediately after HKDF.
     std::vector<double> kdf(count);
@@ -323,7 +390,7 @@ double quantile(const std::vector<double>& sorted, double probability) {
 
 void summarize(std::ostream& out, Path path, GpuImplementation implementation, unsigned batch,
                unsigned round, unsigned order, const std::string& cpus, double round_wall,
-               const std::vector<Timing>& samples) {
+               const std::vector<Timing>& samples, bool branch_events) {
     const auto mean = [&](double Timing::*field) {
         double sum = 0;
         for (const auto& t : samples) sum += t.*field;
@@ -351,22 +418,35 @@ void summarize(std::ostream& out, Path path, GpuImplementation implementation, u
         << ',' << mean(&Timing::clean_fence) << ',' << mean(&Timing::x_service)
         << ',' << mean(&Timing::x_dispatch) << ',' << mean(&Timing::kernel_outer)
         << ',' << mean(&Timing::graph_front) << ',' << mean(&Timing::graph_tail)
-        << ',' << stage(0) << ',' << stage(1) << ',' << stage(2) << ',' << stage(3) << '\n';
+        << ',' << stage(0) << ',' << stage(1) << ',' << stage(2) << ',' << stage(3);
+    if (branch_events) {
+        out << ',' << mean(&Timing::x25519) << ',' << mean(&Timing::mlkem) << ',' << mean(&Timing::branch_overlap);
+    }
+    out << '\n';
 }
 
 void measure(const Options& opts, const Config& config, CpuWorkers& workers, std::ostream& out) {
     GpuBackend base(opts.implementation, config.buckets, opts.phase_events);
     std::unique_ptr<GpuBackend> candidate;
+    if (opts.full_offload) {
+        candidate = std::make_unique<GpuBackend>(opts.implementation, config.buckets, opts.phase_events,
+                                                  GpuOffloadMode::full_hybrid, opts.branch_events);
+    }
     if (opts.compare) candidate = std::make_unique<GpuBackend>(*opts.compare, config.buckets);
     struct Route { Path path; GpuImplementation implementation; GpuBackend* backend; };
     std::vector<Route> routes;
     for (const auto path : paths) {
+        if (opts.full_offload && path != Path::cpu && path != Path::graph) continue;
         routes.push_back({path, opts.implementation, &base});
-        if (candidate && path != Path::cpu) routes.push_back({path, *opts.compare, candidate.get()});
+        if (opts.compare && path != Path::cpu) routes.push_back({path, *opts.compare, candidate.get()});
     }
+    if (opts.full_offload) routes.push_back({Path::full, opts.implementation, candidate.get()});
     out << "group,path,implementation,batch,cpu_affinity,round,order,batches,round_wall_us,wall_mean_us,"
            "p50_us,p95_us,p99_us,requests_per_s,t_pre_us,t_x_us,t_cpu_kem_us,t_g_us,h2d_us,"
-           "kernel_us,d2h_us,t_k_us,t_post_us,gpu_submit_us,gpu_wait_us,cleanse_us,validation_us,layout_pack_us,reuse_wait_us,clean_fence_us,x_service_us,x_dispatch_us,kernel_outer_us,graph_front_us,graph_tail_us,hash_us,matrix_gen_us,noise_us,ntt_fused_us\n";
+           "kernel_us,d2h_us,t_k_us,t_post_us,gpu_submit_us,gpu_wait_us,cleanse_us,validation_us,layout_pack_us,reuse_wait_us,clean_fence_us,x_service_us,x_dispatch_us,kernel_outer_us,graph_front_us,graph_tail_us,hash_us,matrix_gen_us,noise_us,ntt_fused_us";
+    const bool branch_events = opts.full_offload && (opts.branch_events || opts.phase_events);
+    if (branch_events) out << ",x25519_gpu_us,mlkem_gpu_us,branch_overlap_us";
+    out << '\n';
     std::uint64_t id = 0;
     for (const auto batch : config.buckets) {
         if (opts.batch && batch != *opts.batch) continue;
@@ -390,15 +470,17 @@ void measure(const Options& opts, const Config& config, CpuWorkers& workers, std
                                            input.data() + b * batch, batch, route.implementation);
                 }
                 const auto elapsed = us(timer.elapsed_ns());
-                summarize(out, route.path, route.implementation, batch, round, ++order, config.cpus, elapsed, samples);
+                summarize(out, route.path, route.implementation, batch, round, ++order, config.cpus, elapsed, samples, branch_events);
             }
         }
     }
 }
 
 void verify(const Options& opts, const Config& config, CpuWorkers& workers) {
-    GpuBackend gpu(opts.implementation, config.buckets);
-    for (const auto path : paths) {
+    GpuBackend gpu(opts.implementation, config.buckets, false,
+                   opts.full_offload ? GpuOffloadMode::full_hybrid : GpuOffloadMode::split_mlkem);
+    const auto routes = opts.full_offload ? std::vector<Path>{Path::full} : std::vector<Path>(paths.begin(), paths.end());
+    for (const auto path : routes) {
         for (const unsigned batch : {1u, 17u, 128u}) {
             std::vector<ClientState> clients;
             Shares shares;
@@ -416,7 +498,8 @@ void verify(const Options& opts, const Config& config, CpuWorkers& workers) {
             }
         }
     }
-    std::cout << "Four hybrid paths passed client/server round trips at B=1, B=17 and B=128\n";
+    std::cout << (opts.full_offload ? "Full GPU Graph" : "Four hybrid paths")
+              << " passed client/server round trips at B=1, B=17 and B=128\n";
 }
 
 void check_cuda(cudaError_t result) {
@@ -474,7 +557,7 @@ int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "Options: --config FILE --output CSV --batch N --backend cuda_baseline|cuda_v2|cupqc_async "
-                         "--compare BACKEND --verify --diagnose --profile --phase-events --workers-config FILE\n";
+                         "--compare BACKEND --full-offload --branch-events --verify --diagnose --profile --phase-events --workers-config FILE\n";
             return 0;
         }
         const auto opts = options(argc, argv);

@@ -1,0 +1,7 @@
+========= COMPUTE-SANITIZER
+========= Error: Failed to initialize WDDM debugger interface. Please run EnableDebuggerInterface.bat as an administrator
+=========
+========= Error: Device not supported. Please refer to the "Supported Devices" section of the sanitizer documentation
+=========
+RFC 7748 KATs, 338 OpenSSL comparisons, full Graph OpenSSL/liboqs differential, poison/cleanup and 100 fresh replays passed
+========= ERROR SUMMARY: 2 errors

@@ -15,7 +15,7 @@ using SchedulerClock = std::chrono::steady_clock;
 using SchedulerTime = SchedulerClock::time_point;
 using RequestId = std::uint64_t;
 
-enum class SchedulingPolicy { cpu_avx2_mt, fixed_batch_gpu, sla_hybrid };
+enum class SchedulingPolicy { cpu_avx2_mt, fixed_batch_gpu, sla_hybrid, sla_full_gpu };
 enum class CompletionStatus { success, timed_out, cancelled, overloaded, failed };
 
 struct BatchCost {

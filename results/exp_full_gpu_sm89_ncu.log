@@ -1,0 +1,6 @@
+==PROF== Connected to process 38352 (build-full/bench_hybrid_overlap)
+==ERROR== ERR_NVGPUCTRPERM - The user does not have permission to access NVIDIA GPU Performance Counters on the target device 0. For instructions on enabling permissions and to get more information see https://developer.nvidia.com/ERR_NVGPUCTRPERM
+Full GPU Graph passed client/server round trips at B=1, B=17 and B=128
+==PROF== Disconnected from process 38352
+
+[exit 1]

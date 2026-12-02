@@ -9,6 +9,7 @@
 #include <iostream>
 #include <iterator>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -23,6 +24,8 @@ using Us = std::chrono::microseconds;
 constexpr auto group = Group::x25519_mlkem768;
 constexpr std::array policies{SchedulingPolicy::cpu_avx2_mt, SchedulingPolicy::fixed_batch_gpu,
                               SchedulingPolicy::sla_hybrid};
+constexpr std::array full_policies{SchedulingPolicy::cpu_avx2_mt, SchedulingPolicy::sla_hybrid,
+                                   SchedulingPolicy::sla_full_gpu};
 constexpr std::array scenario_names{"Steady", "Burst", "Load-Shift"};
 
 struct Config {
@@ -289,12 +292,17 @@ void run(CpuWorkers& workers, GpuBackend& gpu, const CostModel& cost, Config con
 
 int main(int argc, char** argv) {
     try {
-        std::string config = HYKEM_OPEN_CONFIG, model_path = HYKEM_COST_MODEL, output_path, trace_path;
+        if (argc == 2 && std::string(argv[1]) == "--help") {
+            std::cout << "Options: --config FILE --model FILE --full-model FILE --output CSV --trace CSV\n";
+            return 0;
+        }
+        std::string config = HYKEM_OPEN_CONFIG, model_path = HYKEM_COST_MODEL, full_path, output_path, trace_path;
         for (int i=1; i<argc; ++i) {
             const std::string arg = argv[i];
             if (++i == argc) throw std::invalid_argument("missing argument for " + arg);
             if (arg=="--config") config=argv[i];
             else if (arg=="--model") model_path=argv[i];
+            else if (arg=="--full-model") full_path=argv[i];
             else if (arg=="--output") output_path=argv[i];
             else if (arg=="--trace") trace_path=argv[i];
             else throw std::invalid_argument("unknown option " + arg);
@@ -325,6 +333,16 @@ int main(int argc, char** argv) {
         keys.reserve(cfg.key_pool);
         for (unsigned i=0; i<cfg.key_pool; ++i) keys.push_back(generate_client(group,Backend::liboqs).share);
         GpuBackend gpu(GpuImplementation::cuda_v2, model.buckets());
+        std::optional<CostModel> full_model;
+        std::optional<GpuBackend> full_gpu;
+        if (!full_path.empty()) {
+            full_model = CostModel::load(full_path);
+            if (full_model->arch != model.arch || full_model->buckets() != model.buckets()) {
+                throw std::invalid_argument("full and split cost models must have the same architecture and buckets");
+            }
+            full_gpu.emplace(GpuImplementation::cuda_v2, full_model->buckets(), false, GpuOffloadMode::full_hybrid);
+        }
+        const auto& routes = full_model ? full_policies : policies;
         CpuWorkers workers(cpus);
         std::ofstream file, trace_file;
         if (!output_path.empty()) file.open(output_path);
@@ -344,9 +362,11 @@ int main(int argc, char** argv) {
                 for (unsigned round=1; round<=cfg.rounds; ++round) {
                     const auto trace=arrival_trace(scenario,rate,round,cfg);
                     for (const auto sla : cfg.slas) {
-                        for (unsigned i=0; i<policies.size(); ++i) {
-                            const auto p=policies[(i+round-1)%policies.size()];
-                            run(workers,gpu,model,cfg,keys,trace,scenario,rate,sla,round,p,output,
+                        for (unsigned i=0; i<routes.size(); ++i) {
+                            const auto p=routes[(i+round-1)%routes.size()];
+                            const bool full = p == SchedulingPolicy::sla_full_gpu;
+                            run(workers,full ? *full_gpu : gpu, full ? *full_model : model,
+                                cfg,keys,trace,scenario,rate,sla,round,p,output,
                                 trace_file.is_open() ? &trace_file : nullptr);
                         }
                     }

@@ -59,3 +59,14 @@ Base `3f072e2` plus V3 working tree. Source and configuration SHA-256 `6cf1cdb69
 | OpenSSL Provider + ASYNC | 24 条真正 GPU-backed Group A TLS 连接通过双槽位、证书、exporter 和记录验证。放弃跨 OSSL_LIB_CTX 共享证书私钥对象，引入各库上下文独立加载并通过 20 轮重跑。 | 保留 Provider 路径 |
 
 [V3 完整报告](v3_sm89_report.md)
+
+## 2026-12-02 · Group A 全卸载实验
+
+`exp/gpu-full-offload` 基于 `bb571ff`。源码与配置 SHA-256 `70b5ba9a849ce128583ceec06d74df6677642de2c983bbb3fc071f60c833928c`。RTX 4070 Ti SUPER / sm_89，驱动 621.01，CUDA 12.6.20，WSL2，固定 `0,2,4,6`。[报告](exp_full_gpu_sm89_report.md)
+
+| 对照 | 证据 | 决策 |
+|---|---|---|
+| GPU X25519 对 OpenSSL | RFC 7748 KAT、338 组随机差分、非规范和低阶公钥。sm_89 核函数 REG 130 / STACK 0 / LOCAL 0。 [CTest](exp_full_gpu_sm89_ctest.log) · [资源](exp_full_gpu_sm89_cuda_resources.log) | 保留为实验基线 |
+| 双分支全卸载 Graph 对 CPU 与拆分 Graph | 差分、毒化、清理与 100 次新鲜重放通过。冻结矩阵七轮中，B=128 相对 CPU 的配对 p50/吞吐为 1.144×/1.128×，相对拆分为 1.138×/1.142×。p50 区间均跨 1×。 [闭合 CSV](exp_full_gpu_sm89_overlap.csv) | 保留独立分支，复测 B=128 |
+| `sla_full_gpu` 对 CPU 与 `sla_hybrid` | 648 轮。全卸载策略有 38 轮实际卸载，只有 1 轮达标。三轮均达标的档位均回退 CPU。两策略用同轮闭合数据校准，非法公钥回退队列的 FIFO 回归门禁通过。 [开放 CSV](exp_full_gpu_sm89_open_loop.csv) | 保留选择器，主线沿用 V3 策略 |
+| GPU 关键路径 | X25519 占两分支 Event 时长之和 92.1%–93.4%，ML-KEM 计时窗口基本被覆盖。NCU 返回 `ERR_NVGPUCTRPERM`。 [节点 Event](exp_full_gpu_sm89_b128_events.csv) · [NCU](exp_full_gpu_sm89_ncu.log) | 优先优化 X25519，暂缓 ML-KEM Mega-Kernel |
