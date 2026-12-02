@@ -5,6 +5,8 @@
 #include <openssl/err.h>
 #include <openssl/kdf.h>
 #include <openssl/params.h>
+#include <openssl/rand.h>
+#include <climits>
 #include <oqs/oqs.h>
 
 #include <algorithm>
@@ -80,17 +82,28 @@ std::size_t private_length(Group group) {
     return group == Group::p384_mlkem1024 ? 3168 : 2400;
 }
 
+}  // namespace
+
 // FIPS 203 encapsulation key modulus check. The final 32 bytes are rho.
-void validate_public_key(Group group, const Bytes& key) {
-    if (key.size() != spec(group).kem_public_bytes) {
+void validate_kem_public_key(Group group, const unsigned char* key, std::size_t length) {
+    if (key == nullptr || length != spec(group).kem_public_bytes) {
         throw std::invalid_argument("invalid ML-KEM encapsulation key length");
     }
-    for (std::size_t index = 0; index < key.size() - 32; index += 3) {
+    for (std::size_t index = 0; index < length - 32; index += 3) {
         const unsigned int first = key[index] | ((key[index + 1] & 0x0fu) << 8);
         const unsigned int second = (key[index + 1] >> 4) | (static_cast<unsigned int>(key[index + 2]) << 4);
         if (first >= 3329 || second >= 3329) throw std::invalid_argument("non-canonical ML-KEM encapsulation key");
     }
 }
+
+void make_encapsulation_coins(unsigned char* output, std::size_t length) {
+    if (output == nullptr || length == 0 || length % 32 != 0 || length > INT_MAX) {
+        throw std::invalid_argument("invalid encapsulation coins buffer");
+    }
+    check(RAND_priv_bytes(output, static_cast<int>(length)) == 1, "generate ML-KEM encapsulation coins");
+}
+
+namespace {
 
 KemKey generate_kem(Group group, Backend backend, const Bytes* seed) {
     const auto& definition = spec(group);
@@ -118,18 +131,21 @@ KemKey generate_kem(Group group, Backend backend, const Bytes* seed) {
     return output;
 }
 
-KemEncapsulation encapsulate(Group group, Backend backend, const Bytes& public_key, const Bytes* coins) {
-    validate_public_key(group, public_key);
-    if (coins != nullptr && coins->size() != 32) throw std::invalid_argument("invalid ML-KEM encapsulation seed length");
+KemEncapsulation encapsulate(Group group, Backend backend, const Bytes& public_key, const unsigned char* test_coins) {
+    validate_kem_public_key(group, public_key.data(), public_key.size());
+    SecretBytes fresh(test_coins == nullptr ? 32 : 0);
+    if (test_coins == nullptr) make_encapsulation_coins(fresh.data(), fresh.size());
+    const auto* coins = test_coins != nullptr ? test_coins : fresh.data();
     const auto& definition = spec(group);
     KemEncapsulation output{Bytes(definition.kem_ciphertext_bytes), SecretBytes(32)};
     if (backend == Backend::openssl) {
         OSSL_PARAM key_params[]{octets(OSSL_PKEY_PARAM_PUB_KEY, public_key), OSSL_PARAM_construct_end()};
         const auto pkey = from_data(definition.kem_name.data(), EVP_PKEY_PUBLIC_KEY, key_params);
         const auto context = key_context(pkey);
-        OSSL_PARAM test[2]{OSSL_PARAM_construct_end(), OSSL_PARAM_construct_end()};
-        if (coins != nullptr) test[0] = octets(OSSL_KEM_PARAM_IKME, *coins);
-        check(EVP_PKEY_encapsulate_init(context.get(), test) == 1, "initialize OpenSSL ML-KEM encapsulation");
+        OSSL_PARAM randomness[]{OSSL_PARAM_construct_octet_string(OSSL_KEM_PARAM_IKME,
+                                                                  const_cast<unsigned char*>(coins), 32),
+                                OSSL_PARAM_construct_end()};
+        check(EVP_PKEY_encapsulate_init(context.get(), randomness) == 1, "initialize OpenSSL ML-KEM encapsulation");
         auto ciphertext_length = output.ciphertext.size();
         auto secret_length = output.shared_secret.size();
         check(EVP_PKEY_encapsulate(context.get(), output.ciphertext.data(), &ciphertext_length,
@@ -138,9 +154,8 @@ KemEncapsulation encapsulate(Group group, Backend backend, const Bytes& public_k
               "encapsulate OpenSSL ML-KEM secret");
     } else if (backend == Backend::liboqs) {
         const auto kem = oqs(group);
-        const auto status = coins == nullptr
-            ? OQS_KEM_encaps(kem.get(), output.ciphertext.data(), output.shared_secret.data(), public_key.data())
-            : OQS_KEM_encaps_derand(kem.get(), output.ciphertext.data(), output.shared_secret.data(), public_key.data(), coins->data());
+        const auto status = OQS_KEM_encaps_derand(kem.get(), output.ciphertext.data(), output.shared_secret.data(),
+                                                  public_key.data(), coins);
         check(status == OQS_SUCCESS, "encapsulate liboqs ML-KEM secret");
     } else {
         throw std::invalid_argument("unknown ML-KEM backend");
@@ -148,7 +163,9 @@ KemEncapsulation encapsulate(Group group, Backend backend, const Bytes& public_k
     return output;
 }
 
-SecretBytes derive_key(const SecretBytes& shared) {
+}  // namespace
+
+SecretBytes derive_hybrid_key(const SecretBytes& shared) {
     using Kdf = std::unique_ptr<EVP_KDF, decltype(&EVP_KDF_free)>;
     using KdfContext = std::unique_ptr<EVP_KDF_CTX, decltype(&EVP_KDF_CTX_free)>;
     const Kdf kdf(EVP_KDF_fetch(nullptr, "HKDF", nullptr), EVP_KDF_free);
@@ -168,8 +185,6 @@ SecretBytes derive_key(const SecretBytes& shared) {
     check(EVP_KDF_derive(context.get(), output.data(), output.size(), parameters) == 1, "derive hybrid HKDF secret");
     return output;
 }
-
-}  // namespace
 
 KemKey kem_keygen(Group group, Backend backend) { return generate_kem(group, backend, nullptr); }
 
@@ -261,7 +276,7 @@ ServerResult respond(Group group, Backend backend, const Bytes& client_share, St
     auto kem = kem_encaps(group, backend, client.kem);
     const auto kem_end = request_timer.elapsed_ns();
     auto shared = combine_shared_secret(group, ec_secret, kem.shared_secret);
-    auto derived = derive_key(shared);
+    auto derived = derive_hybrid_key(shared);
     const auto key = request_timer.elapsed_ns();
     auto share = encode_share(group, ShareRole::server, ecdhe.public_key, kem.ciphertext);
     const auto post = request_timer.elapsed_ns();
@@ -274,7 +289,7 @@ ClientResult finish(Group group, Backend backend, ClientState client, const Byte
     auto ec_secret = ecdhe_derive(group, client.ecdhe, server.ecdhe);
     auto kem_secret = kem_decaps(group, backend, client.kem, server.kem);
     auto shared = combine_shared_secret(group, ec_secret, kem_secret);
-    auto key = derive_key(shared);
+    auto key = derive_hybrid_key(shared);
     return {std::move(shared), std::move(key)};
 }
 
@@ -283,7 +298,13 @@ namespace testing {
 KemKey kem_keygen_derandomized(Group group, Backend backend, const Bytes& seed) { return generate_kem(group, backend, &seed); }
 
 KemEncapsulation kem_encaps_derandomized(Group group, Backend backend, const Bytes& public_key, const Bytes& coins) {
-    return encapsulate(group, backend, public_key, &coins);
+    return kem_encaps_derandomized(group, backend, public_key, coins.data(), coins.size());
+}
+
+KemEncapsulation kem_encaps_derandomized(Group group, Backend backend, const Bytes& public_key,
+                                          const unsigned char* coins, std::size_t count) {
+    if (coins == nullptr || count != 32) throw std::invalid_argument("invalid ML-KEM encapsulation seed length");
+    return encapsulate(group, backend, public_key, coins);
 }
 
 SecretBytes kem_export_private(const KemKey& key) {

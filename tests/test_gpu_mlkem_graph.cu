@@ -1,0 +1,146 @@
+#include "hykem/gpu_backend.hpp"
+#include "hykem/hybrid_cpu.hpp"
+#include "../src/cpu/mlkem_testing.hpp"
+#include "../src/gpu/gpu_batch_testing.hpp"
+
+#include <algorithm>
+#include <array>
+#include <iostream>
+#include <set>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+
+using namespace hykem;
+constexpr auto group = Group::x25519_mlkem768;
+constexpr std::size_t ek_bytes = 1184, ct_bytes = 1088, ss_bytes = 32;
+constexpr unsigned char poison = 0xA5;
+constexpr std::size_t guard = 32;
+
+void require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+template<class Operation>
+void rejects(Operation operation) {
+    try {
+        operation();
+    } catch (const std::invalid_argument&) {
+        return;
+    }
+    throw std::runtime_error("invalid batch or stale token was accepted");
+}
+
+struct Output {
+    explicit Output(std::size_t count)
+        : ct(count * ct_bytes + 2 * guard, poison), ss(count * ss_bytes + 2 * guard) {
+        std::fill_n(ss.data(), ss.size(), poison);
+    }
+
+    void read(GpuBackend& backend, GpuRequest request) {
+        backend.wait_batch(request, ct.data() + guard, ct.size() - 2 * guard,
+                           ss.data() + guard, ss.size() - 2 * guard);
+        require(backend.slot_is_clean(request), "slot did not cleanse both host and device");
+        const auto check = [](const unsigned char* p, std::size_t n) {
+            return std::all_of(p, p + guard, [](auto b) { return b == poison; }) &&
+                   std::all_of(p + n - guard, p + n, [](auto b) { return b == poison; });
+        };
+        require(check(ct.data(), ct.size()) && check(ss.data(), ss.size()), "caller output guard overwritten");
+    }
+
+    Bytes ct;
+    SecretBytes ss;
+};
+
+void check_backend(GpuImplementation implementation, const std::vector<unsigned>& buckets) {
+    GpuBackend gpu(implementation, buckets);
+    std::vector<KemKey> keys;
+    Bytes packed;
+    for (unsigned i = 0; i < buckets.back(); ++i) {
+        keys.push_back(kem_keygen(group, Backend::liboqs));
+        packed.insert(packed.end(), keys.back().public_key.begin(), keys.back().public_key.end());
+    }
+
+    std::uint64_t id = 0;
+    auto sizes = buckets;
+    sizes.insert(sizes.end(), {3, 17, 65});
+    std::size_t comparisons = 0;
+    for (const auto mode : {GpuExecution::eager, GpuExecution::graph}) {
+        for (const auto n : sizes) {
+            SecretBytes coins(n * ss_bytes);
+            make_encapsulation_coins(coins.data(), coins.size());
+            const auto token = testing::GpuBatchAccess::submit(
+                gpu, ++id, packed.data(), n * ek_bytes, n, mode, coins.data());
+            Output output(n);
+            output.read(gpu, token);
+            for (unsigned i = 0; i < n; ++i) {
+                const auto* random = coins.data() + i * ss_bytes;
+                const auto a = testing::kem_encaps_derandomized(
+                    group, Backend::openssl, keys[i].public_key, random, ss_bytes);
+                const auto b = testing::kem_encaps_derandomized(
+                    group, Backend::liboqs, keys[i].public_key, random, ss_bytes);
+                require(a.ciphertext == b.ciphertext && a.shared_secret == b.shared_secret,
+                        "OpenSSL and liboqs differ");
+                require(std::equal(a.ciphertext.begin(), a.ciphertext.end(), output.ct.data() + guard + i * ct_bytes) &&
+                        std::equal(a.shared_secret.data(), a.shared_secret.data() + ss_bytes,
+                                   output.ss.data() + guard + i * ss_bytes), "GPU output differs from both references");
+                ++comparisons;
+            }
+        }
+    }
+
+    // Start both slots with the same batch ID and consume them out of order.
+    auto first = gpu.submit_batch(++id, packed.data(), ek_bytes, 1, GpuExecution::graph);
+    const auto second = gpu.submit_batch(id, packed.data(), ek_bytes, 1, GpuExecution::graph);
+    require(first.slot != second.slot, "both requests used the same slot");
+    Output one(1), two(1);
+    two.read(gpu, second);
+    rejects([&] { gpu.wait_batch(first, one.ct.data(), ct_bytes - 1, one.ss.data(), ss_bytes); });
+    one.read(gpu, first);
+
+    std::set<Bytes> ciphertexts;
+    for (unsigned replay = 0; replay < 100; ++replay) {
+        const auto next = gpu.submit_batch(id, packed.data(), ek_bytes, 1, GpuExecution::graph);
+        require(first.slot == next.slot && first.generation + 1 == next.generation, "unexpected slot generation");
+        rejects([&] { gpu.wait_batch(first, one.ct.data(), ct_bytes, one.ss.data(), ss_bytes); });
+        one.read(gpu, next);
+        Bytes ct(one.ct.begin() + guard, one.ct.end() - guard);
+        require(ciphertexts.insert(ct).second, "Graph replay repeated a ciphertext");
+        const auto decapsulated = kem_decaps(group, Backend::liboqs, keys.front(), ct);
+        require(std::equal(decapsulated.data(), decapsulated.data() + ss_bytes, one.ss.data() + guard),
+                "fresh Graph replay secret failed decapsulation");
+        first = next;
+    }
+
+    auto bad = packed;
+    bad[ek_bytes] = 0x01;
+    bad[ek_bytes + 1] = static_cast<unsigned char>((bad[ek_bytes + 1] & 0xF0) | 0x0D); // 3329
+    for (const auto mode : {GpuExecution::eager, GpuExecution::graph}) {
+        rejects([&] { gpu.submit_batch(++id, bad.data(), 2 * ek_bytes, 2, mode); });
+        rejects([&] { gpu.submit_batch(++id, packed.data(), ek_bytes - 1, 1, mode); });
+        rejects([&] { gpu.submit_batch(++id, packed.data(), 0, 0, mode); });
+    }
+    require(gpu.slot_is_clean(first), "rejected input modified a slot");
+    std::cout << (implementation == GpuImplementation::cuda_baseline ? "cuda_baseline" : "cupqc_async")
+              << ": " << comparisons << " byte-exact cases, poison and cleanup verified, "
+                 "100 unique Graph replays, stale tokens and non-canonical keys rejected\n";
+}
+
+}  // namespace
+
+int main() {
+    try {
+        const std::vector<unsigned> buckets{1, 4, 8, 16, 32, 64, 128};
+        check_backend(hykem::GpuImplementation::cuda_baseline, buckets);
+        if (hykem::GpuBackend::cupqc_available()) {
+            check_backend(hykem::GpuImplementation::cupqc_async, buckets);
+        } else {
+            std::cout << "cupqc_async unavailable in this build\n";
+        }
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

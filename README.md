@@ -26,7 +26,7 @@ cmake --build build --parallel
 
 没有 Conda 时，可用 `python3 -m venv .venv_hykem` 和 `source .venv_hykem/bin/activate`。依赖脚本校验源码归档 SHA-256 并本地编译 OpenSSL 4.1.0 和 liboqs 0.16.0。CMake 优先探测 `third_party/install/`，也接受 `-DOPENSSL_ROOT_DIR=/path/to/openssl` 和 `-Dliboqs_DIR=/path/to/lib/cmake/liboqs`。默认 liboqs 构建启用 `OQS_DIST_BUILD`，并使用自身的密码原语实现。 [OpenSSL 发布列表](https://openssl-library.org/source/) · [liboqs 0.16.0](https://github.com/open-quantum-safe/liboqs/releases/tag/0.16.0)
 
-只构建 CPU 与 TLS 时使用 `-DHYKEM_ENABLE_CUDA=OFF`。CUDA 构建可用 `-DCMAKE_CUDA_ARCHITECTURES=89` 等参数明确目标 GPU 架构。有兼容 SDK 时设置 `CUPQC_ROOT` 为 cuPQC 根目录，CMake 会寻找 `cupqc-pk_static` 并启用同步 ML-KEM 封装接口。当前 cuPQC-PK 要求 CUDA Toolkit 12.8+，传输基准可独立使用 CUDA 12.6。 [NVIDIA cuPQC 安装指南](https://docs.nvidia.com/cuda/cupqc/introduction/getting_started.html) · [cuPQC 系统要求](https://docs.nvidia.com/cuda/cupqc/overview/requirements.html)
+只构建 CPU 与 TLS 时使用 `-DHYKEM_ENABLE_CUDA=OFF`。CUDA 构建可用 `-DCMAKE_CUDA_ARCHITECTURES=89` 等参数明确目标 GPU 架构。有兼容 SDK 时设置 `CUPQC_ROOT` 为 cuPQC 根目录，CMake 会寻找 `cupqc-pk_static` 并启用 `cupqc_async` 后端及兼容封装。cuPQC-PK 要求 CUDA Toolkit 12.8+，自研 CUDA 后端和传输基准可使用 CUDA 12.6。 [NVIDIA cuPQC 安装指南](https://docs.nvidia.com/cuda/cupqc/introduction/getting_started.html) · [cuPQC 系统要求](https://docs.nvidia.com/cuda/cupqc/overview/requirements.html)
 
 ## 测试与基准
 
@@ -56,7 +56,7 @@ compute-sanitizer --tool memcheck --leak-check full --error-exitcode 1 build/ben
 
 CUDA CSV 分别记录 pageable 与 pinned 双槽缓冲的 H2D、空内核事件区间、D2H、墙钟时间、清零成本及显存与页锁定内存分配峰值。传输负载由各组客户端份额推导，使用等长回传和合成字节。`-DHYKEM_TEST_CUDA=ON` 将生命周期检查加入 CTest。同步 cuPQC 接口可用时，调用方负责在最后一次使用后清理接收的共享秘密。
 
-## 本次运行
+## 阶段一与阶段二运行
 
 本次使用 `.conda/hykem` 中的 Python 3.11，在 WSL2 的 AMD Ryzen 7 9700X 与 NVIDIA GeForce RTX 4070 Ti SUPER 上完成快速验证。CPU-only CTest 通过 4 项，CUDA 构建的 CTest 通过 5 项，另通过 100,000 例 OpenSSL/liboqs 差分测试。 [环境快照](results/env_snapshot.json)
 
@@ -71,3 +71,17 @@ CUDA CSV 分别记录 pageable 与 pinned 双槽缓冲的 H2D、空内核事件�
 完整混合服务端的 OpenSSL 配对吞吐比介于 0.980× 至 1.102×，12 个配置中有 2 个的 95% 置信区间下界大于 1。完整 ML-KEM 交换的 OpenSSL 配对结果未观察到稳定正加速。OpenSSL 4.1.0 的 x86 ML-KEM 没有专用 AVX2 路径，liboqs 0.16.0 的 x86 多版本构建另行提供 AVX2 分派参考。 [OpenSSL 4.1.0 ML-KEM 构建配置](https://github.com/openssl/openssl/blob/openssl-4.1.0/crypto/ml_kem/build.info) · [liboqs 0.16.0 ML-KEM 分派](https://github.com/open-quantum-safe/liboqs/blob/0.16.0/src/kem/ml_kem/kem_ml_kem_768.c)
 
 CUDA 归档含 36 个配置，生命周期测试读回并验证了主机和设备缓冲的清零。当前 WSL2 的 Compute Sanitizer 无法初始化 WDDM 调试接口，cuPQC SDK 在本机缺失。原生 Linux 性能复测、CUDA 内存检查与 cuPQC 封装接口验证仍需相应环境。 [阶段二传输记录](results/phase2_gpu/transfer.csv)
+
+## Group A V1 同批重叠
+
+```bash
+cmake -S . -B build-v1 -DCMAKE_CUDA_ARCHITECTURES=89 -DHYKEM_TEST_CUDA=ON
+cmake --build build-v1 --parallel
+ctest --test-dir build-v1 --output-on-failure
+cpus=$(awk '$1 == "cpu_affinity" {print $2}' configs/bench_v1.conf)
+taskset -c "$cpus" build-v1/bench_hybrid_overlap --output results/overlap.csv
+python3 scripts/profile_ncu.py --bench build-v1/bench_hybrid_overlap \
+    --batch 16 --batch 64 --batch 128 --output results/ncu.md
+```
+
+`cuda_baseline` 是默认 GPU 实现。使用兼容的 CUDA Toolkit 和 `-DCUPQC_ROOT=/path/to/sdk` 构建后，可以选用 `--backend cupqc_async`，或用 `--compare cupqc_async` 在同轮比较两种实现。RTX 5090 构建使用支持 Blackwell 的 CUDA Toolkit 和 `-DCMAKE_CUDA_ARCHITECTURES=120`。CPU 绑核配置见 [bench_v1.conf](configs/bench_v1.conf)。优化及复测流程见 [HyKEM kernel 优化技能](.agent/skills/hykem-kernel-opt/SKILL.md)，实测见 [sm_89 报告](results/v1_sm89_report.md)。

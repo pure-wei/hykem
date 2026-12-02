@@ -1,0 +1,72 @@
+UpdateCTestConfiguration  from :<repo>/build-v1/DartConfiguration.tcl
+Parse Config file:<repo>/build-v1/DartConfiguration.tcl
+Test project <repo>/build-v1
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: spec_and_kat
+
+1: Test command: <repo>/build-v1/test_spec_and_kat
+1: Working Directory: <repo>/build-v1
+1: Test timeout computed to be: 1500
+1: RFC 10024 wire formats and NIST ACVP ML-KEM-768/1024 known answers passed
+1/7 Test #1: spec_and_kat .....................   Passed    0.00 sec
+test 2
+    Start 2: diff_backends
+
+2: Test command: <repo>/build-v1/test_diff_backends
+2: Working Directory: <repo>/build-v1
+2: Test timeout computed to be: 120
+2: 1000 OpenSSL/liboqs differential cases passed
+2/7 Test #2: diff_backends ....................   Passed    0.17 sec
+test 3
+    Start 3: tls_handshake
+
+3: Test command: <repo>/build-v1/test_tls_handshake "<repo>/configs/certs"
+3: Working Directory: <repo>/build-v1
+3: Test timeout computed to be: 30
+3: X25519MLKEM768 verified TLS 1.3, exporters, application data, and record rejection
+3: SecP256r1MLKEM768 verified TLS 1.3, exporters, application data, and record rejection
+3: SecP384r1MLKEM1024 verified TLS 1.3, exporters, application data, and record rejection
+3/7 Test #3: tls_handshake ....................   Passed    0.01 sec
+test 4
+    Start 4: pytest
+
+4: Test command: <repo>/.conda/hykem/bin/python "-m" "pytest" "-q" "<repo>/tests"
+4: Working Directory: <repo>/build-v1
+4: Test timeout computed to be: 1500
+4: ...                                                                      [100%]
+4: 3 passed in 0.65s
+4/7 Test #4: pytest ...........................   Passed    0.74 sec
+test 5
+    Start 5: gpu_mlkem_graph
+
+5: Test command: <repo>/build-v1/test_gpu_mlkem_graph
+5: Working Directory: <repo>/build-v1
+5: Test timeout computed to be: 120
+5: cuda_baseline: 676 byte-exact cases, poison and cleanup verified, 100 unique Graph replays, stale tokens and non-canonical keys rejected
+5: cupqc_async unavailable in this build
+5/7 Test #5: gpu_mlkem_graph ..................   Passed    0.37 sec
+test 6
+    Start 6: gpu_hybrid_overlap
+
+6: Test command: <repo>/build-v1/bench_hybrid_overlap "--verify"
+6: Working Directory: <repo>/build-v1
+6: Test timeout computed to be: 1500
+6: Four hybrid paths passed client/server round trips at B=1 and B=17
+6/7 Test #6: gpu_hybrid_overlap ...............   Passed    0.19 sec
+test 7
+    Start 7: gpu_transfer_lifecycle
+
+7: Test command: <repo>/build-v1/bench_gpu_transfer "--verify"
+7: Working Directory: <repo>/build-v1
+7: Test timeout computed to be: 1500
+7/7 Test #7: gpu_transfer_lifecycle ...........   Passed    0.18 sec
+
+100% tests passed, 0 tests failed out of 7
+
+Total Test time (real) =   1.67 sec

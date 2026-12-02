@@ -49,6 +49,10 @@ struct ServerResult {
     SecretBytes derived_key;
 };
 
+void validate_kem_public_key(Group group, const unsigned char* key, std::size_t length);
+void make_encapsulation_coins(unsigned char* output, std::size_t length);
+SecretBytes derive_hybrid_key(const SecretBytes& shared);
+
 KemKey kem_keygen(Group group, Backend backend);
 KemEncapsulation kem_encaps(Group group, Backend backend, const Bytes& public_key);
 SecretBytes kem_decaps(Group group, Backend backend, const KemKey& key, const Bytes& ciphertext);

@@ -2,6 +2,8 @@
 
 > **使用方式**：将本文件保存为仓库根目录下的 `AGENT_BOOTSTRAP.md`，或直接全文复制发给你的 Coding Agent（如 Claude Code / Cursor / Codex / Gemini CLI）执行。所有规范参数、基线设计与测试口径均严格来源于开题报告《面向高并发服务的混合密钥协商异构加速研究》。
 
+> **V1 Group A 开发与验收**请使用 [HyKEM kernel 优化技能](.agent/skills/hykem-kernel-opt/SKILL.md)。该技能包含当前异步 ABI、Graph 正确性门禁和 profiling 流程。
+
 ---
 
 ## 0. 项目背景与硬性约束（Agent 必读）
