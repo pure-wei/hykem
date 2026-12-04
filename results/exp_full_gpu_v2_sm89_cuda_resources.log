@@ -1,0 +1,18 @@
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_ntt_fused<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)1>(hykem::gpu_detail::KernelArgs):
+  REG:40 STACK:0 SHARED:3584 LOCAL:0 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_noise_decode_fused<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)1>(hykem::gpu_detail::KernelArgs):
+  REG:35 STACK:0 SHARED:0 LOCAL:0 CONSTANT[2]:8 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_matrix_gen_fused<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)1>(hykem::gpu_detail::KernelArgs):
+  REG:36 STACK:0 SHARED:0 LOCAL:0 CONSTANT[2]:8 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_warp_hash<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)1>(hykem::gpu_detail::KernelArgs):
+  REG:38 STACK:0 SHARED:0 LOCAL:0 CONSTANT[2]:8 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+--
+ Function hykem::gpu_detail::(anonymous namespace)::x25519_v1(hykem::gpu_detail::X25519Args):
+  REG:130 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:416 TEXTURE:0 SURFACE:0 SAMPLER:0
+--
+ Function hykem::gpu_detail::(anonymous namespace)::x25519_ladder4_fast(hykem::gpu_detail::X25519Args):
+  REG:70 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:416 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function hykem::gpu_detail::(anonymous namespace)::x25519_ladder2(hykem::gpu_detail::X25519Args):
+  REG:96 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:416 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function hykem::gpu_detail::(anonymous namespace)::x25519_int32(hykem::gpu_detail::X25519Args):
+  REG:126 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:416 TEXTURE:0 SURFACE:0 SAMPLER:0

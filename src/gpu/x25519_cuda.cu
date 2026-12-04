@@ -3,7 +3,27 @@
 #include <cstdint>
 #include <cstring>
 
-namespace hykem::gpu_detail {
+namespace hykem {
+
+const char* x25519_implementation_name(X25519Implementation implementation) {
+    switch (implementation) {
+        case X25519Implementation::v1: return "x25519_v1";
+        case X25519Implementation::int32: return "x25519_int32";
+        case X25519Implementation::ladder2: return "x25519_ladder2";
+        case X25519Implementation::ladder4_fast: return "x25519_ladder4_fast";
+    }
+    throw std::invalid_argument("unknown X25519 implementation");
+}
+
+X25519Implementation parse_x25519_implementation(std::string_view name) {
+    for (auto implementation : {X25519Implementation::v1, X25519Implementation::int32,
+                                X25519Implementation::ladder2, X25519Implementation::ladder4_fast}) {
+        if (name == x25519_implementation_name(implementation)) return implementation;
+    }
+    throw std::invalid_argument("unknown X25519 implementation");
+}
+
+namespace gpu_detail {
 namespace {
 
 using U = std::uint64_t;
@@ -164,7 +184,7 @@ __device__ __forceinline__ Field x25519(const unsigned char* scalar, Field u) {
     return mul(x2,invert(z2));
 }
 
-__global__ void x25519_ladders(X25519Args args) {
+__global__ void x25519_v1(X25519Args args) {
     const unsigned thread = blockIdx.x * blockDim.x + threadIdx.x;
     const unsigned item = thread / 2;
     if (item >= *args.actual) return;
@@ -178,10 +198,15 @@ __global__ void x25519_ladders(X25519Args args) {
 
 }  // namespace
 
-void launch_x25519(X25519Args args, unsigned grid, cudaStream_t stream) {
+void launch_x25519(X25519Args args, unsigned grid, cudaStream_t stream, X25519Implementation implementation) {
+    if (implementation != X25519Implementation::v1) {
+        launch_x25519_int32(args, grid, stream, implementation);
+        return;
+    }
     constexpr unsigned block = 64;
-    x25519_ladders<<<(2*grid+block-1)/block,block,0,stream>>>(args);
+    x25519_v1<<<(2*grid+block-1)/block,block,0,stream>>>(args);
     require_cuda(cudaGetLastError(),"launch X25519 keygen and derive");
 }
 
-}  // namespace hykem::gpu_detail
+}  // namespace gpu_detail
+}  // namespace hykem

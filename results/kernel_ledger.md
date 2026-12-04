@@ -70,3 +70,17 @@ Base `3f072e2` plus V3 working tree. Source and configuration SHA-256 `6cf1cdb69
 | 双分支全卸载 Graph 对 CPU 与拆分 Graph | 差分、毒化、清理与 100 次新鲜重放通过。冻结矩阵七轮中，B=128 相对 CPU 的配对 p50/吞吐为 1.144×/1.128×，相对拆分为 1.138×/1.142×。p50 区间均跨 1×。 [闭合 CSV](exp_full_gpu_sm89_overlap.csv) | 保留独立分支，复测 B=128 |
 | `sla_full_gpu` 对 CPU 与 `sla_hybrid` | 648 轮。全卸载策略有 38 轮实际卸载，只有 1 轮达标。三轮均达标的档位均回退 CPU。两策略用同轮闭合数据校准，非法公钥回退队列的 FIFO 回归门禁通过。 [开放 CSV](exp_full_gpu_sm89_open_loop.csv) | 保留选择器，主线沿用 V3 策略 |
 | GPU 关键路径 | X25519 占两分支 Event 时长之和 92.1%–93.4%，ML-KEM 计时窗口基本被覆盖。NCU 返回 `ERR_NVGPUCTRPERM`。 [节点 Event](exp_full_gpu_sm89_b128_events.csv) · [NCU](exp_full_gpu_sm89_ncu.log) | 优先优化 X25519，暂缓 ML-KEM Mega-Kernel |
+
+## 2026-12-04 · Group A 全卸载二期
+
+`exp/gpu-full-offload` 基于 `6972ac5`，改动源码和测量配置 SHA-256 `e463ec62441b1489c709eabbc2f0d4cc83495038d7acff6c63d8eb0cdd0e618f`。RTX 4070 Ti SUPER / sm_89，CUDA 12.6.20，WSL2，固定 `0,2,4,6`。四个保留 X25519 版本通过 RFC 7748、OpenSSL/liboqs 差分、100 次新鲜重放、毒化、低阶拒绝和擦除。 [报告](exp_full_gpu_v2_sm89_report.md) · [CTest](exp_full_gpu_v2_sm89_ctest.log)
+
+| 消融或对照 | 证据 | 决策 |
+|---|---|---|
+| 8×32 PTX 对 radix-51 | X25519 1.308×，墙钟 p50 1.225×。 [配对](exp_full_gpu_v2_ablation/01-int32.csv) | 保留 `x25519_v1` 和正向 `x25519_int32` 对照 |
+| 2-lane 协作对单 lane | X25519 1.426×，墙钟 p50 1.310×。 [配对](exp_full_gpu_v2_ablation/02-ladder2.csv) | 保留 `x25519_ladder2` |
+| 半 warp 批量求逆对独立求逆 | X25519 1.004×，p99 0.990×。 [配对](exp_full_gpu_v2_ablation/03-batch-inverse.csv) | 回退 |
+| 四 lane、寄存器约束、末次规约 | 四 lane 分支 1.144×，70 regs / STACK=LOCAL=SHARED=0。末次规约分支再改善 1.036×。 [四 lane](exp_full_gpu_v2_ablation/04-ladder4.csv) · [资源约束](exp_full_gpu_v2_ablation/06-residency.csv) · [规约](exp_full_gpu_v2_ablation/07-fold.csv) | 默认 `x25519_ladder4_fast` |
+| 26/25-bit limb、双进位链和单 warp block | 26/25-bit 分支 0.937×。双链 p50 仅 1.004× 且 B=64 p99 0.941×。单 warp block 分支 0.982×。 [limb](exp_full_gpu_v2_ablation/05-compact.csv) · [双链](exp_full_gpu_v2_ablation/08-dual-chain.csv) · [block](exp_full_gpu_v2_ablation/09-warp-block.csv) | 回退 |
+| 闭合三方与独立 Event | B=64 起 p50/吞吐区间下界均超过两条对照，正式分支 Event 322.9–392.2 µs。X25519 占双分支 Event 时长之和的 83.3%–86.2%。 [闭合 CSV](exp_full_gpu_v2_sm89_overlap.csv) · [Event CSV](exp_full_gpu_v2_sm89_branch_events.csv) | 达到更早交叉点，Mega-Kernel 暂缓 |
+| 开放到达 | 648 轮，0 组最高可持续档位实际使用 GPU。Burst / 1 ms 仅全卸载策略三轮达标，发压为 12k/s，该档全部回退 CPU。 [开放 CSV](exp_full_gpu_v2_sm89_open_loop.csv) | 保留独立实验，主线推进 V4 |

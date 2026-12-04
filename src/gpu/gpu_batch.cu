@@ -101,7 +101,7 @@ struct FullGraph {
 
 cudaGraphExec_t capture(cudaStream_t stream, KernelArgs args, unsigned bucket, GpuImplementation impl,
                          const cudaEvent_t* phase_events, cudaEvent_t start, cudaEvent_t end,
-                         const FullGraph& full, X25519Args xargs) {
+                         const FullGraph& full, X25519Args xargs, X25519Implementation x25519) {
     cudaGraph_t graph = nullptr;
     cudaGraphExec_t executable = nullptr;
     require_cuda(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal), "begin bucket capture");
@@ -114,7 +114,7 @@ cudaGraphExec_t capture(cudaStream_t stream, KernelArgs args, unsigned bucket, G
             require_cuda(cudaEventRecord(full.fork, stream), "fork bucket Graph");
             require_cuda(cudaStreamWaitEvent(full.stream, full.fork, 0), "fork X25519 stream");
             record(full.x_start, full.stream, "start X25519 branch");
-            launch_x25519(xargs, bucket, full.stream);
+            launch_x25519(xargs, bucket, full.stream, x25519);
             record(full.x_end, full.stream, "end X25519 branch");
             require_cuda(cudaEventRecord(full.join, full.stream), "signal X25519 completion");
             record(full.kem_start, stream, "start ML-KEM branch");
@@ -170,7 +170,8 @@ struct GpuBackend::BatchState {
 };
 
 GpuBackend::GpuBackend(GpuImplementation implementation, const std::vector<unsigned>& buckets,
-                       bool measure_kernel_stages, GpuOffloadMode mode, bool measure_graph_branches)
+                       bool measure_kernel_stages, GpuOffloadMode mode, bool measure_graph_branches,
+                       X25519Implementation x25519)
     : memory_(HostMemory::pinned) {
     if (buckets.empty() || buckets.front() == 0 || buckets.back() > 65535 ||
         !std::is_sorted(buckets.begin(), buckets.end()) ||
@@ -215,7 +216,7 @@ GpuBackend::GpuBackend(GpuImplementation implementation, const std::vector<unsig
             for (const auto bucket : buckets) {
                 state.graphs.push_back(capture(slot.stream, args, bucket, implementation,
                                                measure_kernel_stages ? state.stages.data() : nullptr,
-                                               slot.kernel_start, slot.kernel_end, state.full, xargs));
+                                               slot.kernel_start, slot.kernel_end, state.full, xargs, x25519));
                 require_cuda(cudaGraphUpload(state.graphs.back(), slot.stream), "upload bucket graph");
             }
             require_cuda(cudaStreamSynchronize(slot.stream), "await graph upload");

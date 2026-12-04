@@ -1,0 +1,4 @@
+ Function hykem::gpu_detail::(anonymous namespace)::x25519_ladder2(hykem::gpu_detail::X25519Args):
+  REG:96 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:416 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function hykem::gpu_detail::(anonymous namespace)::x25519_int32(hykem::gpu_detail::X25519Args):
+  REG:126 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:416 TEXTURE:0 SURFACE:0 SAMPLER:0

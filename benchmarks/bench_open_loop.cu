@@ -293,20 +293,24 @@ void run(CpuWorkers& workers, GpuBackend& gpu, const CostModel& cost, Config con
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string(argv[1]) == "--help") {
-            std::cout << "Options: --config FILE --model FILE --full-model FILE --output CSV --trace CSV\n";
+            std::cout << "Options: --config FILE --model FILE --full-model FILE --x25519 VARIANT --output CSV --trace CSV\n"
+                         "X25519 variants: x25519_v1, x25519_int32, x25519_ladder2, x25519_ladder4_fast\n";
             return 0;
         }
         std::string config = HYKEM_OPEN_CONFIG, model_path = HYKEM_COST_MODEL, full_path, output_path, trace_path;
+        std::optional<X25519Implementation> x25519;
         for (int i=1; i<argc; ++i) {
             const std::string arg = argv[i];
             if (++i == argc) throw std::invalid_argument("missing argument for " + arg);
             if (arg=="--config") config=argv[i];
             else if (arg=="--model") model_path=argv[i];
             else if (arg=="--full-model") full_path=argv[i];
+            else if (arg=="--x25519") x25519=parse_x25519_implementation(argv[i]);
             else if (arg=="--output") output_path=argv[i];
             else if (arg=="--trace") trace_path=argv[i];
             else throw std::invalid_argument("unknown option " + arg);
         }
+        if (x25519 && full_path.empty()) throw std::invalid_argument("--x25519 requires --full-model");
         auto cfg = load_config(config);
         const auto model = CostModel::load(model_path);
         const auto cpus = cpu_affinity();
@@ -340,7 +344,8 @@ int main(int argc, char** argv) {
             if (full_model->arch != model.arch || full_model->buckets() != model.buckets()) {
                 throw std::invalid_argument("full and split cost models must have the same architecture and buckets");
             }
-            full_gpu.emplace(GpuImplementation::cuda_v2, full_model->buckets(), false, GpuOffloadMode::full_hybrid);
+            full_gpu.emplace(GpuImplementation::cuda_v2, full_model->buckets(), false,
+                             GpuOffloadMode::full_hybrid, false, x25519.value_or(default_x25519_implementation));
         }
         const auto& routes = full_model ? full_policies : policies;
         CpuWorkers workers(cpus);

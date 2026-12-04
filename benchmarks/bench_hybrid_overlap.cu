@@ -91,6 +91,13 @@ enum class Path { cpu, sync, eager, graph, full };
 constexpr std::array paths{Path::cpu, Path::sync, Path::eager, Path::graph};
 constexpr std::array path_names{"cpu_avx2_mt", "gpu_sync", "gpu_overlap_eager", "gpu_overlap_graph", "gpu_full_graph"};
 
+struct Route {
+    Path path;
+    GpuImplementation implementation;
+    GpuBackend* backend;
+    std::optional<X25519Implementation> x25519 = std::nullopt;
+};
+
 GpuImplementation parse_backend(const std::string& name) {
     for (const auto implementation : {GpuImplementation::cuda_baseline, GpuImplementation::cupqc_async,
                                       GpuImplementation::cuda_v2_transport, GpuImplementation::cuda_v2_validate,
@@ -110,6 +117,7 @@ struct Options {
     std::optional<unsigned> batch;
     GpuImplementation implementation = GpuImplementation::cuda_baseline;
     std::optional<GpuImplementation> compare;
+    std::optional<X25519Implementation> x25519, compare_x25519;
     bool diagnose = false, profile = false, verify = false;
 };
 
@@ -132,6 +140,8 @@ Options options(int argc, char** argv) {
             else if (flag == "--batch") result.batch = positive(value);
             else if (flag == "--backend") result.implementation = parse_backend(value);
             else if (flag == "--compare") result.compare = parse_backend(value);
+            else if (flag == "--x25519") result.x25519 = parse_x25519_implementation(value);
+            else if (flag == "--compare-x25519") result.compare_x25519 = parse_x25519_implementation(value);
             else throw std::invalid_argument("unknown option: " + flag);
         }
     }
@@ -141,6 +151,13 @@ Options options(int argc, char** argv) {
     if (result.full_offload && (result.compare || result.diagnose || result.profile ||
                                 result.implementation != GpuImplementation::cuda_v2)) {
         throw std::invalid_argument("--full-offload requires --backend cuda_v2 and no --compare/--diagnose/--profile");
+    }
+    if ((result.x25519 || result.compare_x25519) && !result.full_offload) {
+        throw std::invalid_argument("--x25519 and --compare-x25519 require --full-offload");
+    }
+    if (result.compare_x25519 &&
+        (result.verify || *result.compare_x25519 == result.x25519.value_or(default_x25519_implementation))) {
+        throw std::invalid_argument("--compare-x25519 requires a timed run and distinct implementations");
     }
     if (result.batch && std::find(frozen.begin(), frozen.end(), *result.batch) == frozen.end()) {
         throw std::invalid_argument("--batch must be in the frozen Group A matrix");
@@ -388,9 +405,9 @@ double quantile(const std::vector<double>& sorted, double probability) {
     return sorted[lo] + (rank - lo) * (sorted[hi] - sorted[lo]);
 }
 
-void summarize(std::ostream& out, Path path, GpuImplementation implementation, unsigned batch,
+void summarize(std::ostream& out, const Route& route, unsigned batch,
                unsigned round, unsigned order, const std::string& cpus, double round_wall,
-               const std::vector<Timing>& samples, bool branch_events) {
+               const std::vector<Timing>& samples, bool branch_events, bool full_offload) {
     const auto mean = [&](double Timing::*field) {
         double sum = 0;
         for (const auto& t : samples) sum += t.*field;
@@ -404,8 +421,8 @@ void summarize(std::ostream& out, Path path, GpuImplementation implementation, u
     std::vector<double> latencies;
     for (const auto& t : samples) latencies.push_back(t.wall);
     std::sort(latencies.begin(), latencies.end());
-    out << spec(group).name << ',' << path_names[static_cast<unsigned>(path)] << ','
-        << (path == Path::cpu ? "liboqs_avx2" : gpu_implementation_name(implementation))
+    out << spec(group).name << ',' << path_names[static_cast<unsigned>(route.path)] << ','
+        << (route.path == Path::cpu ? "liboqs_avx2" : gpu_implementation_name(route.implementation))
         << ',' << batch << ",\"" << cpus << "\"," << round << ',' << order << ',' << samples.size() << ','
         << round_wall << ',' << mean(&Timing::wall)
         << ',' << quantile(latencies, .50) << ',' << quantile(latencies, .95) << ',' << quantile(latencies, .99)
@@ -422,30 +439,38 @@ void summarize(std::ostream& out, Path path, GpuImplementation implementation, u
     if (branch_events) {
         out << ',' << mean(&Timing::x25519) << ',' << mean(&Timing::mlkem) << ',' << mean(&Timing::branch_overlap);
     }
+    if (full_offload) out << ',' << (route.x25519 ? x25519_implementation_name(*route.x25519) : "");
     out << '\n';
 }
 
 void measure(const Options& opts, const Config& config, CpuWorkers& workers, std::ostream& out) {
-    GpuBackend base(opts.implementation, config.buckets, opts.phase_events);
-    std::unique_ptr<GpuBackend> candidate;
-    if (opts.full_offload) {
-        candidate = std::make_unique<GpuBackend>(opts.implementation, config.buckets, opts.phase_events,
-                                                  GpuOffloadMode::full_hybrid, opts.branch_events);
-    }
-    if (opts.compare) candidate = std::make_unique<GpuBackend>(*opts.compare, config.buckets);
-    struct Route { Path path; GpuImplementation implementation; GpuBackend* backend; };
+    std::optional<GpuBackend> base, candidate;
     std::vector<Route> routes;
-    for (const auto path : paths) {
-        if (opts.full_offload && path != Path::cpu && path != Path::graph) continue;
-        routes.push_back({path, opts.implementation, &base});
-        if (opts.compare && path != Path::cpu) routes.push_back({path, *opts.compare, candidate.get()});
+    const auto add_full = [&](std::optional<GpuBackend>& backend, X25519Implementation x25519) {
+        auto& gpu = backend.emplace(opts.implementation, config.buckets, opts.phase_events,
+                                    GpuOffloadMode::full_hybrid, opts.branch_events, x25519);
+        routes.push_back({Path::full, opts.implementation, &gpu, x25519});
+    };
+    const auto x25519 = opts.x25519.value_or(default_x25519_implementation);
+    if (opts.compare_x25519) {
+        add_full(base, x25519);
+        add_full(candidate, *opts.compare_x25519);
+    } else {
+        base.emplace(opts.implementation, config.buckets, opts.phase_events);
+        if (opts.compare) candidate.emplace(*opts.compare, config.buckets);
+        for (const auto path : paths) {
+            if (opts.full_offload && path != Path::cpu && path != Path::graph) continue;
+            routes.push_back({path, opts.implementation, &*base});
+            if (opts.compare && path != Path::cpu) routes.push_back({path, *opts.compare, &*candidate});
+        }
+        if (opts.full_offload) add_full(candidate, x25519);
     }
-    if (opts.full_offload) routes.push_back({Path::full, opts.implementation, candidate.get()});
     out << "group,path,implementation,batch,cpu_affinity,round,order,batches,round_wall_us,wall_mean_us,"
            "p50_us,p95_us,p99_us,requests_per_s,t_pre_us,t_x_us,t_cpu_kem_us,t_g_us,h2d_us,"
            "kernel_us,d2h_us,t_k_us,t_post_us,gpu_submit_us,gpu_wait_us,cleanse_us,validation_us,layout_pack_us,reuse_wait_us,clean_fence_us,x_service_us,x_dispatch_us,kernel_outer_us,graph_front_us,graph_tail_us,hash_us,matrix_gen_us,noise_us,ntt_fused_us";
     const bool branch_events = opts.full_offload && (opts.branch_events || opts.phase_events);
     if (branch_events) out << ",x25519_gpu_us,mlkem_gpu_us,branch_overlap_us";
+    if (opts.full_offload) out << ",x25519_implementation";
     out << '\n';
     std::uint64_t id = 0;
     for (const auto batch : config.buckets) {
@@ -470,7 +495,8 @@ void measure(const Options& opts, const Config& config, CpuWorkers& workers, std
                                            input.data() + b * batch, batch, route.implementation);
                 }
                 const auto elapsed = us(timer.elapsed_ns());
-                summarize(out, route.path, route.implementation, batch, round, ++order, config.cpus, elapsed, samples, branch_events);
+                summarize(out, route, batch, round, ++order, config.cpus, elapsed, samples,
+                          branch_events, opts.full_offload);
             }
         }
     }
@@ -478,7 +504,8 @@ void measure(const Options& opts, const Config& config, CpuWorkers& workers, std
 
 void verify(const Options& opts, const Config& config, CpuWorkers& workers) {
     GpuBackend gpu(opts.implementation, config.buckets, false,
-                   opts.full_offload ? GpuOffloadMode::full_hybrid : GpuOffloadMode::split_mlkem);
+                   opts.full_offload ? GpuOffloadMode::full_hybrid : GpuOffloadMode::split_mlkem,
+                   false, opts.x25519.value_or(default_x25519_implementation));
     const auto routes = opts.full_offload ? std::vector<Path>{Path::full} : std::vector<Path>(paths.begin(), paths.end());
     for (const auto path : routes) {
         for (const unsigned batch : {1u, 17u, 128u}) {
@@ -557,7 +584,9 @@ int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "Options: --config FILE --output CSV --batch N --backend cuda_baseline|cuda_v2|cupqc_async "
-                         "--compare BACKEND --full-offload --branch-events --verify --diagnose --profile --phase-events --workers-config FILE\n";
+                         "--compare BACKEND --full-offload --x25519 VARIANT --compare-x25519 VARIANT "
+                         "--branch-events --verify --diagnose --profile --phase-events --workers-config FILE\n"
+                         "X25519 variants: x25519_v1, x25519_int32, x25519_ladder2, x25519_ladder4_fast\n";
             return 0;
         }
         const auto opts = options(argc, argv);

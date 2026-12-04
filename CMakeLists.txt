@@ -53,7 +53,8 @@ if(HYKEM_ENABLE_CUDA)
         find_package(CUDAToolkit REQUIRED)
         add_library(hykem_gpu src/gpu/gpu_backend.cu src/gpu/gpu_batch.cu
                               src/gpu/mlkem_cuda_baseline.cu src/gpu/mlkem_cuda_v2.cu
-                              src/gpu/mlkem_batch_validation.cpp src/gpu/mlkem_cupqc.cu src/gpu/x25519_cuda.cu)
+                              src/gpu/mlkem_batch_validation.cpp src/gpu/mlkem_cupqc.cu
+                              src/gpu/x25519_cuda.cu src/gpu/x25519_int32.cu)
         target_include_directories(hykem_gpu PUBLIC include)
         target_link_libraries(hykem_gpu PUBLIC CUDA::cudart PRIVATE hykem_cpu)
         set_target_properties(hykem_gpu PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)

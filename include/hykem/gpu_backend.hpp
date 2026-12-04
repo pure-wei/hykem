@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 namespace hykem {
@@ -37,6 +38,11 @@ inline constexpr bool uses_compact_transport(GpuImplementation implementation) {
 }
 enum class GpuExecution { eager, graph };
 enum class GpuOffloadMode { split_mlkem, full_hybrid };
+
+enum class X25519Implementation { v1, int32, ladder2, ladder4_fast };
+inline constexpr auto default_x25519_implementation = X25519Implementation::ladder4_fast;
+const char* x25519_implementation_name(X25519Implementation implementation);
+X25519Implementation parse_x25519_implementation(std::string_view name);
 
 inline constexpr std::size_t mlkem768_ek_bytes = 1184;
 inline constexpr std::size_t mlkem768_ct_bytes = 1088;
@@ -154,7 +160,8 @@ public:
     GpuBackend(std::size_t bytes_per_slot, HostMemory memory);
     GpuBackend(GpuImplementation implementation, const std::vector<unsigned>& buckets,
                bool measure_kernel_stages = false, GpuOffloadMode mode = GpuOffloadMode::split_mlkem,
-               bool measure_graph_branches = false);
+               bool measure_graph_branches = false,
+               X25519Implementation x25519 = default_x25519_implementation);
     ~GpuBackend();
     GpuBackend(const GpuBackend&) = delete;
     GpuBackend& operator=(const GpuBackend&) = delete;

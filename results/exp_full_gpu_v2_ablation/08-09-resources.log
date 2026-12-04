@@ -1,0 +1,10 @@
+ Function void hykem::gpu_detail::(anonymous namespace)::x25519_ladder4<32u, 24u, true, false>(hykem::gpu_detail::X25519Args):
+  REG:72 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:416 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::x25519_ladder4<64u, 14u, true, true>(hykem::gpu_detail::X25519Args):
+  REG:72 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:416 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::x25519_ladder4<64u, 14u, true, false>(hykem::gpu_detail::X25519Args):
+  REG:70 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:416 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::x25519_ladder4<64u, 14u, false, false>(hykem::gpu_detail::X25519Args):
+  REG:71 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:416 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::x25519_ladder4<64u, 8u, false, false>(hykem::gpu_detail::X25519Args):
+  REG:79 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:416 TEXTURE:0 SURFACE:0 SAMPLER:0

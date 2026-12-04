@@ -41,7 +41,8 @@ struct DeviceBuffers {
     Input* inputs = nullptr;
     Output* outputs = nullptr;
 
-    explicit DeviceBuffers(unsigned capacity) : capacity(capacity) {
+    explicit DeviceBuffers(unsigned capacity, X25519Implementation implementation)
+        : capacity(capacity), implementation(implementation) {
         try {
             gpu_detail::require_cuda(cudaMalloc(&count, sizeof(unsigned)), "allocate count");
             gpu_detail::require_cuda(cudaMalloc(&inputs, capacity*sizeof(Input)), "allocate scalars");
@@ -64,7 +65,7 @@ struct DeviceBuffers {
         gpu_detail::launch_x25519({
             count, inputs->scalar.data(), inputs->peer.data(), sizeof(Input),
             outputs->public_key.data(), outputs->secret.data(), &outputs->ok, sizeof(Output)
-        }, grid, nullptr);
+        }, grid, nullptr, implementation);
         std::vector<Output> out(capacity);
         require_cuda(cudaMemcpy(out.data(), outputs, capacity*sizeof(Output), cudaMemcpyDeviceToHost),
                      "copy X25519 results");
@@ -77,6 +78,7 @@ struct DeviceBuffers {
     }
 
     unsigned capacity;
+    X25519Implementation implementation;
 };
 
 void verify_openssl(const Input& input, const Output& result, bool accepted) {
@@ -100,7 +102,7 @@ void verify_openssl(const Input& input, const Output& result, bool accepted) {
     else require(result.secret==Word{}, "small-order result was not zero");
 }
 
-void vectors() {
+void vectors(X25519Implementation implementation) {
     const Input inputs[]{
       {hex("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4"),
        hex("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c")},
@@ -116,7 +118,7 @@ void vectors() {
         hex("422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079"),
         hex("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742")
     };
-    DeviceBuffers gpu(4);
+    DeviceBuffers gpu(4, implementation);
     auto out=gpu.run(inputs,4,4);
     for (unsigned i=0;i<4;++i) {
         require(out[i].secret==expected[i] && out[i].ok==1, "RFC 7748 known-answer test failed");
@@ -127,9 +129,9 @@ void vectors() {
     OPENSSL_cleanse(out.data(),out.size()*sizeof(Output));
 }
 
-void differential() {
+void differential(X25519Implementation implementation) {
     std::array<Input,128> input{};
-    DeviceBuffers gpu(input.size());
+    DeviceBuffers gpu(input.size(), implementation);
     constexpr std::array<unsigned,7> buckets{1,4,8,16,32,64,128};
     for (const auto n : {1u,4u,8u,16u,32u,64u,128u,3u,17u,65u}) {
         make_encapsulation_coins(reinterpret_cast<unsigned char*>(input.data()), n*sizeof(Input));
@@ -153,8 +155,8 @@ void differential() {
     OPENSSL_cleanse(out.data(),out.size()*sizeof(Output));
 }
 
-void graph_differential() {
-    GpuBackend gpu(GpuImplementation::cuda_v2, {1,4,8,16,32,64,128}, false, GpuOffloadMode::full_hybrid, true);
+void graph_differential(X25519Implementation implementation) {
+    GpuBackend gpu(GpuImplementation::cuda_v2, {1,4,8,16,32,64,128}, false, GpuOffloadMode::full_hybrid, true, implementation);
     std::uint64_t id = 0;
     for (const auto n : {1u,4u,8u,16u,32u,64u,128u,3u,17u,65u}) {
         Bytes shares;
@@ -167,7 +169,10 @@ void graph_differential() {
             const auto& share = clients.back().share;
             shares.insert(shares.end(), share.begin(), share.end());
         }
-        if (n == 3) std::fill_n(shares.data() + mlkem768_ek_bytes, 32, 0);
+        // Mix rejected and valid peers in two tail shapes so a warp's
+        // low-order result cannot poison its neighbors.
+        const bool include_low_order = n == 3 || n == 17;
+        if (include_low_order) std::fill_n(shares.data() + mlkem768_ek_bytes, 32, 0);
         FullGpuOutputs result(n);
         const auto token = testing::GpuBatchAccess::submit(gpu, ++id, shares.data(), shares.size(), n,
                                                            GpuExecution::graph, entropy.data());
@@ -179,7 +184,7 @@ void graph_differential() {
             std::memcpy(in.scalar.data(), entropy.data() + i * 64 + 32, 32);
             std::memcpy(in.peer.data(), shares.data() + i * spec(group).client_share_bytes + mlkem768_ek_bytes, 32);
             Output out{item.server_ecdhe_pub, item.ecdhe_secret, item.ecdhe_ok};
-            verify_openssl(in, out, n != 3 || i != 0);
+            verify_openssl(in, out, !include_low_order || i != 0);
             OPENSSL_cleanse(in.scalar.data(), in.scalar.size());
             OPENSSL_cleanse(out.secret.data(), out.secret.size());
             for (const auto backend : {Backend::openssl, Backend::liboqs}) {
@@ -202,8 +207,8 @@ void graph_differential() {
     }
 }
 
-void fresh_replays() {
-    GpuBackend gpu(GpuImplementation::cuda_v2, {1,4,8,16,32,64,128}, false, GpuOffloadMode::full_hybrid);
+void fresh_replays(X25519Implementation implementation) {
+    GpuBackend gpu(GpuImplementation::cuda_v2, {1,4,8,16,32,64,128}, false, GpuOffloadMode::full_hybrid, false, implementation);
     const auto client = generate_client(group, Backend::openssl);
     std::set<Word> public_keys;
     std::set<std::array<unsigned char, mlkem768_ct_bytes>> ciphertexts;
@@ -246,13 +251,25 @@ void fresh_replays() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     try {
-        vectors();
-        differential();
-        graph_differential();
-        fresh_replays();
-        std::cout << "RFC 7748 KATs, 338 OpenSSL comparisons, full Graph OpenSSL/liboqs differential, poison/cleanup and 100 fresh replays passed\n";
+        const auto verify = [](X25519Implementation implementation) {
+            vectors(implementation);
+            differential(implementation);
+            graph_differential(implementation);
+            fresh_replays(implementation);
+            std::cout << x25519_implementation_name(implementation)
+                      << " passed RFC 7748 KATs, 338 OpenSSL comparisons, full Graph OpenSSL/liboqs"
+                         " differential, poison/cleanup and 100 fresh replays\n";
+        };
+        if (argc == 2) verify(parse_x25519_implementation(argv[1]));
+        else {
+            require(argc == 1, "expected an optional X25519 implementation");
+            for (auto implementation : {X25519Implementation::v1, X25519Implementation::int32,
+                                        X25519Implementation::ladder2, default_x25519_implementation}) {
+                verify(implementation);
+            }
+        }
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

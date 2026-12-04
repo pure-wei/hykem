@@ -15,7 +15,7 @@ struct X25519Args {
     std::size_t output_stride;
 };
 
-// Two lanes per request, both invoking the same fixed ladder.
-void launch_x25519(X25519Args args, unsigned grid, cudaStream_t stream);
+void launch_x25519(X25519Args args, unsigned grid, cudaStream_t stream, X25519Implementation implementation);
+void launch_x25519_int32(X25519Args args, unsigned grid, cudaStream_t stream, X25519Implementation implementation);
 
 }  // namespace hykem::gpu_detail
