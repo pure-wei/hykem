@@ -129,10 +129,12 @@ int encapsulate(void* context, unsigned char* ct, std::size_t* ct_bytes,
             std::atomic<bool> ready{false};
         };
         auto pending = std::make_shared<Pending>();
-        op.provider->submit(op.key->public_share,[pending](std::optional<TlsKemResult> result) {
-            pending->result=std::move(result);
-            pending->ready.store(true,std::memory_order_release);
-        });
+        op.provider->submit(op.key->public_share,
+            [pending, notify = op.provider->notify, id = op.provider->connection](std::optional<TlsKemResult> result) {
+                pending->result = std::move(result);
+                pending->ready.store(true, std::memory_order_release);
+                notify(id);
+            });
         ++op.provider->submissions;
         while (!pending->ready.load(std::memory_order_acquire)) {
             if (op.provider->aborting || !ASYNC_pause_job()) return 0;

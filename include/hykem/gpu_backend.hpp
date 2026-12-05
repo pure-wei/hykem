@@ -131,7 +131,8 @@ public:
     GpuBackend(const GpuBackend&) = delete;
     GpuBackend& operator=(const GpuBackend&) = delete;
 
-    // The submitting thread owns the backend. Both slots may be in flight.
+    // Host calls sharing a backend must be serialized on the same CUDA
+    // device. Both slots may be in flight.
     GpuRequest submit(std::uint64_t request_id, const void* input, std::size_t bytes);
     GpuTransferTimes wait(GpuRequest request, void* output, std::size_t output_bytes);
     GpuTransferTimes transfer(std::uint64_t request_id, const void* input, void* output,
@@ -148,6 +149,10 @@ public:
     // Charge outstanding asynchronous cleanup to round throughput or shutdown.
     void drain_cleanup();
     bool batch_ready(GpuRequest request) const;
+    // The host function only signals readiness and must not invoke CUDA.
+    // Its context must outlive drain_notifications().
+    void notify_batch(GpuRequest request, cudaHostFn_t function, void* context);
+    void drain_notifications();
     bool cleanup_ready(GpuRequest completed) const;
     // Diagnostic interval from D2H completion through asynchronous device wipe.
     double device_cleanup_us(GpuRequest completed) const;

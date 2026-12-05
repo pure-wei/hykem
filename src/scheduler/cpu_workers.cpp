@@ -32,6 +32,23 @@ void pin(int cpu) {
 
 }  // namespace
 
+std::uint64_t WorkSignal::ticket() const {
+    return generation_.load(std::memory_order_acquire);
+}
+
+void WorkSignal::notify() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        generation_.fetch_add(1, std::memory_order_release);
+    }
+    changed_.notify_all();
+}
+
+void WorkSignal::wait_until(std::uint64_t ticket, Time deadline) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    changed_.wait_until(lock, deadline, [&] { return generation_.load(std::memory_order_relaxed) != ticket; });
+}
+
 std::vector<int> cpu_affinity() {
     const auto mask = affinity_mask();
     std::vector<int> cpus;
@@ -170,6 +187,38 @@ std::uint64_t CpuWorkers::background_cpu_ns() const {
         total += cpu_clock_ns(id);
     }
     return total;
+}
+
+void CpuWorkers::run_cooperative(const std::function<void(std::size_t)>& loop) {
+    const auto lanes = size();
+    std::mutex mutex;
+    std::condition_variable started;
+    std::size_t arrived = 0;
+    auto run = [&](std::size_t lane) {
+        {
+            std::unique_lock<std::mutex> lock(mutex);
+            if (++arrived == lanes) started.notify_all();
+            else started.wait(lock, [&] { return arrived == lanes; });
+        }
+        loop(lane);
+    };
+    {
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        const auto first = state_->queue.size();
+        try {
+            for (std::size_t lane = 1; lane < lanes; ++lane) {
+                state_->queue.emplace_back([&, lane] { run(lane); });
+            }
+        } catch (...) {
+            while (state_->queue.size() > first) state_->queue.pop_back();
+            throw;
+        }
+    }
+    state_->work.notify_all();
+    std::exception_ptr caller_error;
+    try { run(0); } catch (...) { caller_error = std::current_exception(); }
+    drain();
+    if (caller_error) std::rethrow_exception(caller_error);
 }
 
 void CpuWorkers::run(std::size_t items, const std::function<void(std::size_t)>& task) {

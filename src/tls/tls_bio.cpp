@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <deque>
 #include <filesystem>
 #include <string_view>
 #include <utility>
@@ -89,7 +90,7 @@ bool advance_handshake(SSL* ssl, const char* endpoint, bool* paused = nullptr) {
         return true;
     }
     const int error = SSL_get_error(ssl, result);
-    if (paused && (error == SSL_ERROR_WANT_ASYNC || error == SSL_ERROR_WANT_ASYNC_JOB)) {
+    if (paused && error == SSL_ERROR_WANT_ASYNC) {
         *paused = true;
         return false;
     }
@@ -316,7 +317,8 @@ void TlsBioContexts::check_application_data() const {
 
 TlsConcurrentStats TlsBioContexts::handshake_concurrent(
     std::size_t connections, std::chrono::microseconds timeout, std::chrono::microseconds poll_interval,
-    TlsKemSubmit submit, std::function<bool()> progress, std::size_t max_in_flight, bool sample_phases) const {
+    TlsKemSubmit submit, std::function<bool()> progress, std::size_t max_in_flight, bool sample_phases,
+    const TlsAsyncDrive& drive) const {
     if (connections == 0 || timeout.count() <= 0 || poll_interval.count() <= 0 ||
         (submit && (!progress || !ASYNC_is_capable()))) {
         throw std::invalid_argument("invalid concurrent TLS or async provider configuration");
@@ -350,8 +352,27 @@ TlsConcurrentStats TlsBioContexts::handshake_concurrent(
     struct ConnectionPair {
         PhaseTiming phases;
         Session session;
-        bool complete = false;
         bool paused = false;
+    };
+    struct ReadyQueue {
+        explicit ReadyQueue(std::size_t capacity, std::shared_ptr<WorkSignal> wake)
+            : signal(std::move(wake)) { ids.reserve(capacity); }
+        void push(std::size_t id) {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                ids.push_back(id);
+            }
+            if (signal) signal->notify();
+        }
+        std::optional<std::size_t> pop() {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (next == ids.size()) return {};
+            return ids[next++];
+        }
+        std::mutex mutex;
+        std::vector<std::size_t> ids;
+        std::size_t next = 0;
+        std::shared_ptr<WorkSignal> signal;
     };
     std::vector<ConnectionPair> sessions;
     const auto window = max_in_flight == 0 ? connections : std::min(connections, max_in_flight);
@@ -360,56 +381,93 @@ TlsConcurrentStats TlsBioContexts::handshake_concurrent(
     const auto deadline = Clock::now() + timeout;
     TlsConcurrentStats stats;
     if (sample_phases) stats.samples.reserve(connections);
+    const auto advance_scheduler = [&] {
+        if (!progress) return false;
+        const auto start = sample_phases ? current_thread_cpu_ns() : 0;
+        const auto advanced = progress();
+        if (sample_phases) stats.progress_cpu_ns += current_thread_cpu_ns() - start;
+        return advanced;
+    };
     try {
         while (stats.completed < connections) {
             const auto admitted = Clock::now();
             const auto count = std::min(window, connections - stats.completed);
             const auto window_end = stats.completed + count;
+            std::deque<std::size_t> runnable;
+            std::shared_ptr<ReadyQueue> ready;
+            if (provider) {
+                ready = std::make_shared<ReadyQueue>(count, drive.signal);
+                provider->notify = [ready](std::size_t id) { ready->push(id); };
+            }
             for (std::size_t i = 0; i < count; ++i) {
                 auto& item = sessions.emplace_back(ConnectionPair{{}, create_session(ctx)});
                 if (sample_phases) measure_phases(item.session.client.get(), item.session.server.get(), item.phases);
+                runnable.push_back(i);
             }
+            unsigned steps = 0;
             while (stats.completed < window_end) {
                 if (Clock::now() >= deadline) throw std::runtime_error("concurrent TLS deadline expired");
-                bool advanced = false;
-                for (auto& item : sessions) {
-                    if (item.complete) continue;
-                    SSL* client = item.session.client.get();
-                    SSL* server = item.session.server.get();
-                    const auto client_done = advance_handshake(client,"client");
-                    advanced |= relay(client,server);
-                    const auto server_done = advance_handshake(server,"server",&item.paused);
-                    stats.async_pauses += item.paused;
-                    advanced |= relay(server,client);
-                    if (client_done && server_done) {
-                        verify_session(client,group_);
-                        verify_session(server,group_);
-                        require(SSL_get0_peer_certificate(client) && SSL_get_verify_result(client)==X509_V_OK,
-                                "client did not verify server certificate");
-                        verify_exporters(client,server);
-                        exchange(client,server,"hykem client message");
-                        exchange(server,client,"hykem server reply");
-                        if (sample_phases) {
-                            const auto now = Clock::now();
-                            const auto& phase = item.phases;
-                            require(phase.verified && phase.client_hello != Clock::time_point{} &&
-                                    phase.server_hello >= phase.client_hello, "missing TLS phase timing events");
-                            stats.samples.push_back({microseconds(now - admitted), microseconds(phase.cert_verify),
-                                                     microseconds(phase.server_hello - phase.client_hello)});
-                        }
-                        item.complete = true;
-                        ++stats.completed;
-                        advanced = true;
-                    }
+                const auto ticket = drive.signal ? drive.signal->ticket() : 0;
+                std::optional<std::size_t> id;
+                if (ready) {
+                    while ((id = ready->pop()) && !sessions[*id].paused) {}
                 }
-                if (progress) advanced |= progress();
-                if (!advanced) std::this_thread::sleep_for(poll_interval);
+                if (!id && !runnable.empty()) {
+                    id = runnable.front();
+                    runnable.pop_front();
+                }
+                if (!id) {
+                    if (advance_scheduler()) continue;
+                    ++stats.idle_waits;
+                    if (drive.signal) {
+                        const auto wake = drive.next_wake ? std::min(deadline, drive.next_wake()) : deadline;
+                        drive.signal->wait_until(ticket, wake);
+                    } else {
+                        std::this_thread::sleep_for(poll_interval);
+                    }
+                    continue;
+                }
+                auto& item = sessions[*id];
+                SSL* client = item.session.client.get();
+                SSL* server = item.session.server.get();
+                const auto client_done = advance_handshake(client,"client");
+                const bool client_relayed = relay(client,server);
+                if (provider) provider->connection = *id;
+                stats.async_resumes += item.paused;
+                const auto server_done = advance_handshake(server,"server",provider ? &item.paused : nullptr);
+                stats.async_pauses += item.paused;
+                const bool server_relayed = relay(server,client);
+                if (client_done && server_done) {
+                    verify_session(client,group_);
+                    verify_session(server,group_);
+                    require(SSL_get0_peer_certificate(client) && SSL_get_verify_result(client)==X509_V_OK,
+                            "client did not verify server certificate");
+                    verify_exporters(client,server);
+                    exchange(client,server,"hykem client message");
+                    exchange(server,client,"hykem server reply");
+                    if (sample_phases) {
+                        const auto now = Clock::now();
+                        const auto& phase = item.phases;
+                        require(phase.verified && phase.client_hello != Clock::time_point{} &&
+                                phase.server_hello >= phase.client_hello, "missing TLS phase timing events");
+                        stats.samples.push_back({microseconds(now - admitted), microseconds(phase.cert_verify),
+                                                 microseconds(phase.server_hello - phase.client_hello)});
+                    }
+                    ++stats.completed;
+                } else if (!item.paused) {
+                    require(client_relayed || server_relayed, "TLS memory BIO handshake made no progress");
+                    runnable.push_back(*id);
+                }
+                // Give the common pool a turn during a busy BIO window too.
+                if (++steps == 4) {
+                    advance_scheduler();
+                    steps = 0;
+                }
             }
             sessions.clear();
         }
     } catch (...) {
-        // Resume parked provider frames so their temporary secrets and
-        // shared completion states leave the ASYNC job before SSL_free.
+        // Parked frames are resumed only on their owner, even when aborting.
         if (provider) {
             provider->aborting = true;
             for (auto& item : sessions) if (item.paused) SSL_do_handshake(item.session.server.get());
@@ -421,6 +479,34 @@ TlsConcurrentStats TlsBioContexts::handshake_concurrent(
         throw std::runtime_error("server TLS did not select the HyKEM KEM provider");
     }
     return stats;
+}
+
+TlsConcurrentStats TlsBioContexts::handshake_parallel(
+    CpuWorkers& workers, std::size_t connections, std::size_t max_in_flight,
+    std::chrono::microseconds timeout, bool sample_phases, const TlsKemSubmit& submit,
+    const std::function<bool()>& progress, const TlsAsyncDrive& drive) const {
+    const auto lanes = workers.size();
+    if (connections < max_in_flight || max_in_flight < lanes || (submit && (!drive.signal || !drive.next_wake))) {
+        throw std::invalid_argument("parallel TLS requires one connection per worker and cooperative async progress");
+    }
+    std::vector<TlsConcurrentStats> stats(lanes);
+    workers.run_cooperative([&](std::size_t lane) {
+        const auto share = [&](std::size_t total) { return total / lanes + (lane < total % lanes); };
+        stats[lane] = handshake_concurrent(share(connections), timeout, std::chrono::microseconds(10),
+                                           submit, progress, share(max_in_flight), sample_phases, drive);
+    });
+    TlsConcurrentStats total;
+    if (sample_phases) total.samples.reserve(connections);
+    for (const auto& lane : stats) {
+        total.completed += lane.completed;
+        total.provider_submissions += lane.provider_submissions;
+        total.async_pauses += lane.async_pauses;
+        total.async_resumes += lane.async_resumes;
+        total.idle_waits += lane.idle_waits;
+        total.progress_cpu_ns += lane.progress_cpu_ns;
+        total.samples.insert(total.samples.end(), lane.samples.begin(), lane.samples.end());
+    }
+    return total;
 }
 
 }  // namespace hykem

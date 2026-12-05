@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, verify, calibrate and measure HyKEM V4 on four Linux CPU cores."""
+"""Build, verify, calibrate and measure HyKEM V5 on four Linux CPU cores."""
 
 import argparse
 import csv
@@ -161,16 +161,50 @@ def resource_rows(log):
     return sorted(set(result), key=lambda row: (row[0], list(names.values()).index(row[1])))
 
 
-def write_report(path, arch, cpus, device, closed, arrivals, tls, resources, models, profiles, controls, certs):
+def sustainable_points(index, group, scenario, sla, policy):
+    return sorted((k[-1], rows) for k, rows in index.items() if k[:-1] == (group, scenario, sla, policy)
+                  and len(rows) == 3 and all(r["sustainable"] == "1" for r in rows))
+
+
+def compare_open_loop(old, current):
+    previous = defaultdict(list)
+    for r in old:
+        previous[r["group"], r["scenario"], int(r["sla_us"]), r["policy"], int(r["target_rate"])].append(r)
+    lines = ["### V4 / V5 matched arrival grids", "",
+             "Highest sustainable offered rate / successful throughput in k requests/s, and p99 in µs. "
+             "A dash means all tested points missed a gate in at least one round.", "",
+             "| Group | Scenario | SLA ms | V4 CPU | V4 SLA | V5 CPU | V5 SLA |",
+             "|---|---|---:|---:|---:|---:|---:|"]
+    for group in GROUPS.values():
+        hybrid = "sla_hybrid" if group == GROUPS["a"] else "sla_hybrid_calibrated"
+        for scenario in SCENARIOS:
+            for sla in SLAS:
+                cells = []
+                for data in (previous, current):
+                    for policy in ("cpu_avx2_mt", hybrid):
+                        passed = sustainable_points(data, group, scenario, sla, policy)
+                        if passed:
+                            rate, rows = passed[-1]
+                            cells.append(f"{rate/1000:g}/{mid(rows, 'goodput')/1000:.2f} · {mid(rows, 'p99_us'):.0f}")
+                        else:
+                            cells.append("—")
+                lines.append(f"| {group} | {scenario} | {sla//1000} | " + " | ".join(cells) + " |")
+    return lines + [""]
+
+
+def write_report(path, arch, cpus, device, closed, arrivals, tls, resources, models, profiles, controls, certs,
+                 v4_control=False, stress_rounds=20):
     parent = path.parent
     tag = path.stem.removesuffix("_report")
     lines = [
-        f"# HyKEM V4 · {arch}", "",
+        f"# HyKEM V5 · {arch}", "",
         f"GPU **{device[1]}**, driver {device[3]}, four physical CPU cores `{cpus}`. "
         f"Source `{output('git', 'rev-parse', '--short', 'HEAD')}` and the measured working tree. "
         "Measurements use the same fixed TLS certificate and `TLS_AES_256_GCM_SHA384`.",
         f"Server certificate PEM SHA-256 `{hashlib.sha256((certs / 'server.pem').read_bytes()).hexdigest()}`.",
-        f"[Environment]({tag}_env.json) · [CTest]({tag}_ctest.log) · [Device resources]({resources.name})", "",
+        f"CTest and {stress_rounds} repeated scheduler/TLS stress runs completed before timing.",
+        f"[Environment]({tag}_env.json) · [CTest]({tag}_ctest.log) · [Stress CTest]({tag}_stress_ctest.log) · "
+        f"[Device resources]({resources.name})", "",
         "## Default CUDA kernels", "",
     ]
     records = resource_rows(resources)
@@ -235,24 +269,26 @@ def write_report(path, arch, cpus, device, closed, arrivals, tls, resources, mod
     lines.extend(["## Open-loop migration", "",
         "A sustainable test point passes the pre-set success, p99, timeout and queue growth gates in all three repetitions. "
         "Each cell shows the highest sustainable offered rate / goodput in k req/s, then p99 in ms and median successful GPU share. "
-        "The policies reuse each workload trace and scheduler thresholds. Reuse consumes the Group A table from the same suite. "
-        "Group A uses the original load grid. Each B/C grid samples 5%, 10%, 20%, 35%, 50%, 70%, 90% and 120% of "
-        "that group's measured B=16 CPU throughput, rounded to 50 req/s. This brackets the CPU capacity before open-loop timing. "
+        "Policies share each offered trace and the configured thresholds. Group A uses its original load grid. "
+        + ("V5 reuses the measured V4 cost tables and the exact V4 arrival grids. " if v4_control else
+           "B/C grids bracket each group's measured B=16 CPU throughput. ") +
         f"[B arrivals]({tag}_group_b_open.conf) · [C arrivals]({tag}_group_c_open.conf)",
-        "", "| Group | Scenario | SLA ms | CPU | Reuse A | Recalibrated |",
+        "", "| Group | Scenario | SLA ms | CPU | Fixed (A) / Reuse A (B/C) | Group calibration |",
         "|---|---|---:|---:|---:|---:|"])
     index = defaultdict(list)
     for r in arrivals:
         index[r["group"], r["scenario"], int(r["sla_us"]), r["policy"], int(r["target_rate"])].append(r)
     effective = []
-    for group in (GROUPS["b"], GROUPS["c"]):
+    for group in GROUPS.values():
+        group_a = group == GROUPS["a"]
+        secondary = "fixed_batch_gpu" if group_a else "sla_hybrid_reuse_a"
+        calibrated = "sla_hybrid" if group_a else "sla_hybrid_calibrated"
         for scenario in SCENARIOS:
             for sla in SLAS:
                 row = [group, scenario, str(sla // 1000)]
                 rates = {}
-                for policy in ("cpu_avx2_mt", "sla_hybrid_reuse_a", "sla_hybrid_calibrated"):
-                    passed = sorted((k[-1], v) for k, v in index.items() if k[:-1] == (group, scenario, sla, policy)
-                                    and len(v) == 3 and all(r["sustainable"] == "1" for r in v))
+                for policy in ("cpu_avx2_mt", secondary, calibrated):
+                    passed = sustainable_points(index, group, scenario, sla, policy)
                     rates[policy] = [rate for rate, v in passed if all(float(r["gpu_success_ratio"]) > 0 for r in v)]
                     if not passed:
                         row.append("—")
@@ -262,31 +298,41 @@ def write_report(path, arch, cpus, device, closed, arrivals, tls, resources, mod
                                f"{mid(v,'gpu_success_ratio'):.1%}")
                 lines.append("| " + " | ".join(row) + " |")
                 fmt = lambda name: ", ".join(f"{rate/1000:g}" for rate in rates[name]) or "—"
-                effective.append(f"| {group} | {scenario} | {sla//1000} | {fmt('sla_hybrid_reuse_a')} | "
-                                 f"{fmt('sla_hybrid_calibrated')} |")
+                effective.append(f"| {group} | {scenario} | {sla//1000} | {fmt(secondary)} | {fmt(calibrated)} |")
     lines.extend(["", "Effective GPU offload points had positive successful GPU share in all three passing rounds.",
         "Values are tested offered rates in k req/s.", "",
-        "| Group | Scenario | SLA ms | Reuse A | Recalibrated |", "|---|---|---:|---:|---:|", *effective, "",
-        f"[Open-loop CSV, including the Group A control]({tag}_groups_open_loop.csv) · "
+        "| Group | Scenario | SLA ms | Fixed (A) / Reuse A (B/C) | Group calibration |", "|---|---|---:|---:|---:|", *effective, "",
+        f"[Open-loop CSV]({tag}_open_loop.csv) · "
         + " · ".join(f"[Group {k.upper()} costs]({rel(model, parent)})" for k, model in models.items()), ""])
+    if v4_control:
+        old = read_rows(ROOT / "results" / "v4_sm89_groups_open_loop.csv")
+        lines.extend(compare_open_loop(old, index))
     lines.extend(["## Complete TLS 1.3 handshake", "",
-        "Medians across rounds. The certificate column is the client certificate verifier. "
-        "Negotiation spans ClientHello emission through ServerHello emission, including state transitions and scheduling. "
-        "Both paths charge exporter comparison and two post-handshake application record checks. "
-        "Percentages divide phase p50 by the verified session p50. Round throughput charges one async provider context setup "
-        "and shutdown. The fixed GPU batching policy is a controlled offload experiment.",
-        "", "| Group | Path | Handshakes/s | p50/p95/p99 µs | CPU µs/handshake | Cert p50 µs (% of wall) "
-        "| Negotiation p50 µs (% of wall) | GPU share |", "|---|---|---:|---:|---:|---:|---:|---:|"])
+        "Medians across five interleaved rounds. Four pinned workers run the same original certificate validation, "
+        "exporter and application-record checks on all paths. Each async worker owns its paused OpenSSL jobs. "
+        "Negotiation spans ClientHello through ServerHello and the percentage divides phase p50 by verified session p50. "
+        "TLS uses a 5 ms soft KEM routing target and an independent 10 s failure timeout.",
+        "", "| Group | Concurrent | Path | Handshakes/s | p50/p95/p99 µs | CPU µs/handshake | Cert p50 µs "
+        "| Negotiation p50 µs (% of wall) | Scheduler CPU µs/handshake | GPU share |",
+        "|---|---:|---|---:|---:|---:|---:|---:|---:|---:|"])
+    old_tls = read_rows(ROOT / "results" / "v4_sm89_tls_handshake.csv") if v4_control else []
+    modes = ("native_openssl_tls", "hykem_async_tls_fixed", "hykem_async_tls_sla")
     for group in GROUPS.values():
-        for mode in ("native_openssl_tls", "hykem_async_tls"):
-            rows = [r for r in tls if r["group"] == group and r["mode"] == mode]
-            wall = mid(rows, "p50_us")
-            cert, negotiation = mid(rows, "cert_verify_p50_us"), mid(rows, "negotiation_p50_us")
-            share = median(float(r["gpu_requests"]) / float(r["connections"]) for r in rows)
-            lines.append(f"| {group} | {mode} | {mid(rows,'handshakes_per_s'):.0f} "
-                         f"| {wall:.0f}/{mid(rows,'p95_us'):.0f}/{mid(rows,'p99_us'):.0f} "
-                         f"| {mid(rows,'cpu_us_per_handshake'):.1f} "
-                         f"| {cert:.1f} ({cert/wall:.1%}) | {negotiation:.1f} ({negotiation/wall:.1%}) | {share:.1%} |")
+        for concurrency in (64, 128, 256):
+            selections = [(mode, [r for r in tls if r["group"] == group and r["mode"] == mode
+                                    and int(r["concurrency"]) == concurrency]) for mode in modes]
+            if concurrency == 64 and old_tls:
+                selections[:0] = [("V4 " + mode, [r for r in old_tls if r["group"] == group and r["mode"] == mode])
+                                  for mode in ("native_openssl_tls", "hykem_async_tls")]
+            for mode, rows in selections:
+                wall = mid(rows, "p50_us")
+                cert, negotiation = mid(rows, "cert_verify_p50_us"), mid(rows, "negotiation_p50_us")
+                share = median(float(r["gpu_requests"]) / float(r["connections"]) for r in rows)
+                scheduler_cpu = f"{mid(rows, 'scheduler_cpu_us_per_handshake'):.1f}" if "scheduler_cpu_us_per_handshake" in rows[0] else "—"
+                lines.append(f"| {group} | {concurrency} | {mode} | {mid(rows,'handshakes_per_s'):.0f} "
+                             f"| {wall:.0f}/{mid(rows,'p95_us'):.0f}/{mid(rows,'p99_us'):.0f} "
+                             f"| {mid(rows,'cpu_us_per_handshake'):.1f} | {cert:.1f} "
+                             f"| {negotiation:.1f} ({negotiation/wall:.1%}) | {scheduler_cpu} | {share:.1%} |")
     lines.extend(["", f"[Full TLS CSV]({tag}_tls_handshake.csv)", "",
         "## RTX 5090 reproduction", "",
         "Use CUDA 12.8 or later on the sm_120 host. An optional cuPQC package must support the selected toolkit "
@@ -313,12 +359,16 @@ def main():
     parser.add_argument("--bootstrap", action="store_true", help="build pinned OpenSSL and liboqs if absent")
     parser.add_argument("--skip-ncu", action="store_true", help="collect CUDA Events only")
     parser.add_argument("--jobs", type=int, default=min(os.cpu_count() or 1, 8))
+    parser.add_argument("--freeze-v4-sm89", action="store_true", help="preserve the V4 sm_89 cost tables and rate grids")
+    parser.add_argument("--stress-rounds", type=int, default=20, help="repeat the scheduler and parallel TLS CTest")
     parser.add_argument("--v3-control-bench", type=Path, help="optional pre-V4 overlap binary for a same-host Group A control")
     args = parser.parse_args()
-    if args.jobs < 1:
-        raise ValueError("--jobs must be positive")
+    if args.jobs < 1 or args.stress_rounds < 1:
+        raise ValueError("--jobs and --stress-rounds must be positive")
     cpus = affinity(args.cpus)
     arch, device, env = device_environment(args.arch)
+    if args.freeze_v4_sm89 and (arch != "sm_89" or cpus != "0,2,4,6"):
+        raise ValueError("V4 controls use sm_89 and CPUs 0,2,4,6")
     target = arch.removeprefix("sm_")
     cuda_archs = args.cuda_architectures or target
     if not {target, f"{target}-real"}.intersection(cuda_archs.split(";")):
@@ -335,7 +385,7 @@ def main():
     out = args.output_dir.resolve()
     costs = args.cost_dir.resolve()
     certs = args.certs.resolve()
-    tag = "v4_" + arch.replace("_", "")
+    tag = "v5_" + arch.replace("_", "")
     build = (args.build_dir or ROOT / ("build-" + tag.replace("_", "-"))).resolve()
     for directory in (out, costs):
         directory.mkdir(parents=True, exist_ok=True)
@@ -368,6 +418,8 @@ def main():
     run(*pinned, *snapshot, env=env)
     gates = out / f"{tag}_ctest.log"
     run(*pinned, "ctest", "--test-dir", build, "--output-on-failure", "-V", log=gates, env=env)
+    run(*pinned, "ctest", "--test-dir", build, "--output-on-failure", "-V", "-R", "^scheduler_and_pipeline$",
+        "--repeat", f"until-fail:{args.stress_rounds}", log=out / f"{tag}_stress_ctest.log", env=env)
     resource_log = out / f"{tag}_cuda_resources.log"
     raw = output("cuobjdump", "--gpu-architecture", arch, "--dump-resource-usage", build / "libhykem_gpu.a", env=env)
     resource_log.write_text(subprocess.run(["c++filt"], input=raw + "\n", text=True,
@@ -381,15 +433,17 @@ def main():
         open_config = effective_config("bench_open_loop.conf", cpus, scratch)
         if closed_config.parent == scratch:
             shutil.copyfile(closed_config, out / f"{tag}_bench_v1.conf")
-        if open_config.parent == scratch:
-            shutil.copyfile(open_config, out / f"{tag}_bench_open_loop.conf")
+        shutil.copyfile(open_config, out / f"{tag}_bench_open_loop.conf")
         for key, group in GROUPS.items():
             overlap[key] = scratch / f"{tag}_group_{key}_overlap.csv"
-            models[key] = costs / f"cost_model_{arch.replace('_', '')}_group_{key}.yaml"
+            models[key] = costs / f"cost_model_{tag}_group_{key}.yaml"
             run(*pinned, build / "bench_hybrid_overlap", "--group", group, "--backend", "cuda_v2",
                 "--config", closed_config, "--output", overlap[key], env=env)
-            run(sys.executable, ROOT / "scripts" / "calibrate_v3_costs.py",
-                "--arch", arch, "--group", group, "--input", overlap[key], "--output", models[key], env=env)
+            if args.freeze_v4_sm89:
+                models[key] = ROOT / "configs" / f"cost_model_sm89_group_{key}.yaml"
+            else:
+                run(sys.executable, ROOT / "scripts" / "calibrate_v3_costs.py",
+                    "--arch", arch, "--group", group, "--input", overlap[key], "--output", models[key], env=env)
         closed = merge(overlap.values(), out / f"{tag}_groups_overlap.csv", 196)
         controls = []
         if args.v3_control_bench:
@@ -401,16 +455,24 @@ def main():
         for key, group in GROUPS.items():
             arrivals[key] = scratch / f"open_{key}.csv"
             strategy = ["--reuse-model", models["a"]] if key != "a" else []
-            group_config = migration_config(overlap[key], open_config, out / f"{tag}_group_{key}_open.conf") if strategy else open_config
+            group_config = open_config
+            if strategy:
+                group_config = out / f"{tag}_group_{key}_open.conf"
+                if args.freeze_v4_sm89:
+                    old_config = (ROOT / "results" / f"v4_sm89_group_{key}_open.conf").read_text()
+                    rates = re.search(r"(?m)^rates [^\n]+", old_config).group(0)
+                    group_config.write_text(re.sub(r"(?m)^rates [^\n]+", rates, open_config.read_text()))
+                else:
+                    migration_config(overlap[key], open_config, group_config)
             run(*pinned, build / "bench_open_loop", "--group", group, "--config", group_config,
                 "--model", models[key], *strategy, "--output", arrivals[key], env=env)
-        open_loop = merge(arrivals.values(), out / f"{tag}_groups_open_loop.csv", 648)
+        open_loop = merge(arrivals.values(), out / f"{tag}_open_loop.csv", 648)
 
         for key, group in GROUPS.items():
             tls[key] = scratch / f"tls_{key}.csv"
             run(*pinned, build / "bench_tls_handshake", "--group", group, "--model", models[key],
                 "--certs", certs, "--cpus", cpus, "--output", tls[key], env=env)
-        handshakes = merge(tls.values(), out / f"{tag}_tls_handshake.csv", 10)
+        handshakes = merge(tls.values(), out / f"{tag}_tls_handshake.csv", 45)
 
         for key, group in GROUPS.items():
             profiles[key] = out / f"{tag}_group_{key}_ncu.md"
@@ -428,7 +490,8 @@ def main():
 
 
     report = out / f"{tag}_report.md"
-    write_report(report, arch, cpus, device, closed, open_loop, handshakes, resource_log, models, profiles, controls, certs)
+    write_report(report, arch, cpus, device, closed, open_loop, handshakes, resource_log, models, profiles, controls, certs,
+                 args.freeze_v4_sm89, args.stress_rounds)
     print(report)
 
 

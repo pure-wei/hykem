@@ -40,6 +40,10 @@ struct SchedulerOptions {
     unsigned p99_sla_us, max_wait_us, fixed_batch, min_gpu_batch, cpu_batch;
     unsigned cpu_quantum, max_queued, max_in_flight, poll_us;
     double gpu_contention_weight;
+    bool cooperative = false;
+    // Optional soft routing deadline (for TLS); p99_sla_us still expires work.
+    unsigned planning_sla_us = 0;
+    unsigned gpu_reserve_us = 0;
 };
 
 struct ScheduledResult {
@@ -55,8 +59,10 @@ struct SchedulerStats {
     std::size_t peak_in_flight = 0, peak_queue = 0;
 };
 
-// All public methods and completion callbacks run on the CpuWorkers
-// coordinator. Workers and GPU storage must outlive the scheduler.
+// By default the CpuWorkers coordinator owns submissions and callbacks.
+// In cooperative mode those workers may submit and poll concurrently;
+// each callback runs on the worker that retires its request. Drain and
+// destruction require quiescent callers. The pool and GPU must outlive it.
 class HybridScheduler {
 public:
     using Callback = std::function<void(ScheduledResult)>;
@@ -72,7 +78,9 @@ public:
     void drain();
     std::size_t outstanding() const;
     std::size_t queued() const;
-    const SchedulerStats& stats() const;
+    SchedulerStats stats() const;
+    std::shared_ptr<WorkSignal> work_signal() const;
+    SchedulerTime next_wake() const;
 
 private:
     struct State;

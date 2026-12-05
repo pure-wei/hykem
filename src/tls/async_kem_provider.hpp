@@ -10,6 +10,8 @@ inline constexpr char provider_name[] = "hykem_async";
 
 struct AsyncProvider {
     TlsKemSubmit submit;
+    std::function<void(std::size_t)> notify;
+    std::size_t connection = 0;
     std::size_t submissions = 0;
     bool aborting = false;
 };

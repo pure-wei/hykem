@@ -1,0 +1,59 @@
+$ /usr/local/cuda-12.6/bin/ncu --profile-from-start off --kernel-name 'regex:mlkem_|encapsulate_kernel' --page details --csv --metrics sm__throughput.avg.pct_of_peak_sustained_elapsed,gpu__dram_throughput.avg.pct_of_peak_sustained_elapsed,lts__t_sector_hit_rate.pct,launch__registers_per_thread,sm__warps_active.avg.pct_of_peak_sustained_active,l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum,l1tex__t_requests_pipe_lsu_mem_global_op_ld.sum,smsp__average_warps_issue_stalled_barrier_per_issue_active.ratio,smsp__average_warps_issue_stalled_branch_resolving_per_issue_active.ratio,smsp__average_warps_issue_stalled_dispatch_stall_per_issue_active.ratio,smsp__average_warps_issue_stalled_drain_per_issue_active.ratio,smsp__average_warps_issue_stalled_imc_miss_per_issue_active.ratio,smsp__average_warps_issue_stalled_lg_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio,smsp__average_warps_issue_stalled_math_pipe_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_membar_per_issue_active.ratio,smsp__average_warps_issue_stalled_mio_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_misc_per_issue_active.ratio,smsp__average_warps_issue_stalled_no_instruction_per_issue_active.ratio,smsp__average_warps_issue_stalled_not_selected_per_issue_active.ratio,smsp__average_warps_issue_stalled_short_scoreboard_per_issue_active.ratio,smsp__average_warps_issue_stalled_sleeping_per_issue_active.ratio,smsp__average_warps_issue_stalled_tex_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_wait_per_issue_active.ratio taskset -c 0,2,4,6 /home/wei/code/password/hykem/build-v4/bench_hybrid_overlap --config /home/wei/code/password/hykem/configs/bench_v1.conf --backend cuda_v2 --group SecP256r1MLKEM768 --batch 128 --profile
+==PROF== Connected to process 28573 (/home/wei/code/password/hykem/build-v4/bench_hybrid_overlap)
+==ERROR== ERR_NVGPUCTRPERM - The user does not have permission to access NVIDIA GPU Performance Counters on the target device 0. For instructions on enabling permissions and to get more information see https://developer.nvidia.com/ERR_NVGPUCTRPERM
+==PROF== Disconnected from process 28573
+
+[exit 1]
+
+$ taskset -c 0,2,4,6 /home/wei/code/password/hykem/build-v4/bench_hybrid_overlap --config /home/wei/code/password/hykem/configs/bench_v1.conf --backend cuda_v2 --group SecP256r1MLKEM768 --batch 128 --diagnose
+batch,replay,h2d_us,kernel_us,d2h_us,wall_to_wipe_us,cleanse_us,device_clean_us,hash_us,matrix_gen_us,noise_us,ntt_fused_us
+128,1,75.008,171.072,71.232,422.91,45.376,101.6,71.968,28.448,10.24,58.688
+128,2,115.968,179.424,73.376,536.272,6.92,73.76,72.928,28.672,10.24,54.272
+128,3,116.288,175.648,12.448,449.492,49.802,69.44,71.616,29.28,10.24,63.488
+128,4,75.552,174.464,77.6,427.252,49.691,99.552,72.352,28.384,10.336,59.296
+128,5,115.456,159.936,113.664,627.957,6.939,138.144,71.872,28.672,9.216,48.192
+128,6,14.432,262.4,26.944,496.708,8.038,125.632,37.12,28.672,186.368,9.216
+128,7,24.64,145.536,78.464,413.079,48.804,103.808,31.008,93.024,10.24,9.216
+128,8,125.408,134.688,68.736,457.087,6.93,75.648,85.536,28.672,10.24,8.192
+128,9,50.08,169.632,67.552,480.806,6.921,74.528,67.296,28.608,10.24,61.728
+128,10,80.832,135.712,65.664,412.857,6.93,74.624,86.56,28.672,10.24,8.192
+128,11,51.136,134.528,118.912,534.442,49.543,103.264,30.08,80.896,13.312,9.216
+128,12,120.096,178.176,116.096,426.917,7.494,41.6,75.776,28.672,9.408,62.272
+128,13,15.424,96.576,21.888,157.001,6.883,31.36,48.448,28.672,10.24,8.192
+128,14,14.272,126.752,59.136,218.712,7.161,56.576,78.624,28.672,10.24,8.192
+128,15,21.728,79.104,37.12,173.974,7.299,129.792,30.976,28.672,10.24,8.192
+128,16,39.168,263.648,59.456,474.625,6.93,34.752,214.496,28.672,10.24,8.192
+128,17,19.296,93.472,27.296,167.71,6.93,25.952,44.32,28.672,10.24,8.192
+128,18,31.136,99.392,30.144,186.088,6.929,25.152,50.432,28.48,10.336,9.12
+128,19,18.464,88.736,25.728,159.209,6.856,26.496,40.608,27.648,10.272,9.184
+128,20,13.92,84.736,25.92,142.245,6.865,26.304,36.608,28.672,9.344,9.088
+128,21,64.768,169.824,72.128,470.432,6.995,76.352,78.912,28.672,10.144,50.048
+128,22,51.84,169.024,71.136,482.996,6.93,72.224,66.624,28.672,10.24,59.68
+128,23,51.008,170.016,72.256,482.044,6.93,71.104,66.592,28.672,9.216,61.44
+128,24,53.248,175.712,73.888,494.056,6.921,75.616,71.264,28.672,10.24,61.728
+128,25,50.432,151.424,69.92,532.502,7.706,143.072,34.688,28.672,75.776,11.264
+128,26,90.88,162.304,75.136,515.816,6.948,74.368,37.376,104.448,10.24,9.216
+128,27,49.504,185.568,72.48,499.277,6.939,77.024,65.76,28.672,10.24,76.8
+128,28,117.312,171.488,75.168,495.775,6.929,76.384,72.064,28.672,10.24,56.32
+128,29,50.656,166.88,72.768,484.483,6.939,77.664,63.456,28.672,10.272,60.512
+128,30,50.176,169.92,71.904,481.397,6.921,74.4,66.496,28.672,10.24,60.576
+128,31,50.624,159.712,74.016,508.654,47.326,107.232,66.528,28.672,10.24,49.152
+128,32,117.216,141.504,15.328,442.36,46.106,68.64,92.352,28.672,10.24,8.192
+128,33,70.784,235.616,29.472,481.868,8.529,190.688,185.44,29.696,10.24,8.256
+128,34,75.136,172.384,74.272,462.327,48.49,144.128,74.08,29.696,10.24,54.272
+128,35,121.568,171.392,88.48,507.038,6.92,76.384,72.064,28.672,10.24,56.32
+128,36,76.832,181.504,96.672,541.187,6.939,76.064,64.48,28.672,10.24,68.608
+128,37,49.952,172,74.08,485.611,6.92,75.424,66.528,28.672,10.24,62.464
+128,38,49.344,159.776,68.032,468.249,6.939,74.304,66.592,28.672,9.216,54.272
+128,39,50.272,167.552,72.032,534.812,6.948,72.288,66.176,28.672,10.24,59.392
+128,40,51.264,305.312,42.24,554.308,6.929,143.104,31.904,95.232,167.936,9.216
+128,41,68.096,141.664,59.936,411.97,6.93,72.16,92.512,28.672,10.24,9.216
+128,42,116.864,170.624,70.624,463.99,45.995,107.52,71.296,29.696,9.216,58.368
+128,43,116.672,192.768,66.368,499.876,6.921,76.992,81.152,28.672,70.656,10.24
+128,44,50.496,171.776,73.024,486.174,6.902,75.456,66.304,27.648,10.24,63.488
+128,45,50.944,231.2,28.64,552.229,8.685,100.832,66.24,28.672,10.24,115.712
+128,46,107.552,167.136,91.392,485.075,8.685,132.224,59.616,31.744,63.616,10.112
+128,47,19.328,213.824,65.76,481.01,6.957,223.008,103.36,28.48,10.176,9.216
+128,48,119.808,139.2,77.248,469.191,6.939,78.4,90.048,28.672,10.4,9.056
+
+[exit 0]

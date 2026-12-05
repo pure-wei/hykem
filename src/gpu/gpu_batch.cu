@@ -376,6 +376,19 @@ GpuBatchTimes GpuBackend::wait_batch(GpuRequest request, unsigned char* ct, std:
     return times;
 }
 
+void GpuBackend::notify_batch(GpuRequest request, cudaHostFn_t function, void* context) {
+    require_cuda(cudaLaunchHostFunc(pending(request).stream, function, context), "enqueue ML-KEM batch notification");
+}
+
+void GpuBackend::drain_notifications() {
+    cudaError_t error = cudaSuccess;
+    for (auto& slot : slots_) {
+        const auto status = cudaStreamSynchronize(slot.stream);
+        if (status != cudaSuccess) error = status;
+    }
+    require_cuda(error, "drain ML-KEM batch notifications");
+}
+
 bool GpuBackend::batch_ready(GpuRequest request) const {
     if (!batch_) throw std::logic_error("construct a batch GPU backend first");
     const auto status = cudaEventQuery(pending(request).done_event);

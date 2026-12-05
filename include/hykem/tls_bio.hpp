@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hykem/spec.hpp"
+#include "hykem/cpu_workers.hpp"
 
 #include <openssl/ssl.h>
 
@@ -39,6 +40,11 @@ struct TlsKemResult {
 using TlsKemCompletion = std::function<void(std::optional<TlsKemResult>)>;
 using TlsKemSubmit = std::function<void(Bytes, TlsKemCompletion)>;
 
+struct TlsAsyncDrive {
+    std::shared_ptr<WorkSignal> signal;
+    std::function<WorkSignal::Time()> next_wake;
+};
+
 struct TlsHandshakeSample {
     // Admission to successful certificate, exporter and application record checks.
     double wall_us;
@@ -52,6 +58,9 @@ struct TlsConcurrentStats {
     std::size_t completed = 0;
     std::size_t provider_submissions = 0;
     std::size_t async_pauses = 0;
+    std::size_t async_resumes = 0;
+    std::size_t idle_waits = 0;
+    std::uint64_t progress_cpu_ns = 0;
     std::vector<TlsHandshakeSample> samples;
 };
 
@@ -70,7 +79,15 @@ public:
     TlsConcurrentStats handshake_concurrent(std::size_t connections, std::chrono::microseconds timeout,
                                             std::chrono::microseconds poll_interval,
                                             TlsKemSubmit submit = {}, std::function<bool()> progress = {},
-                                            std::size_t max_in_flight = 0, bool sample_phases = false) const;
+                                            std::size_t max_in_flight = 0, bool sample_phases = false,
+                                            const TlsAsyncDrive& drive = {}) const;
+
+    // The workers share the scheduler, while a paused OpenSSL job stays on
+    // its owning worker. Async parallel callers supply cooperative progress.
+    TlsConcurrentStats handshake_parallel(CpuWorkers& workers, std::size_t connections,
+                                          std::size_t max_in_flight, std::chrono::microseconds timeout,
+                                          bool sample_phases, const TlsKemSubmit& submit = {},
+                                          const std::function<bool()>& progress = {}, const TlsAsyncDrive& drive = {}) const;
 
 private:
     using Context = std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)>;

@@ -63,6 +63,7 @@ public:
     }
 
     unsigned integer(const char* key) { return parse_uint(word(key)); }
+    unsigned integer(const char* key, unsigned fallback) { return data_.count(key) ? integer(key) : fallback; }
 
     std::vector<unsigned> integers(const char* key) {
         std::vector<unsigned> out;
@@ -118,6 +119,7 @@ Config load_config(const std::string& path) {
     c.scheduler.max_in_flight = f.integer("max_in_flight");
     c.scheduler.poll_us = f.integer("poll_us");
     c.scheduler.gpu_contention_weight = f.number("gpu_contention_weight");
+    c.scheduler.gpu_reserve_us = f.integer("gpu_reserve_us", 1000);
     c.burst_period = f.integer("burst_period_us");
     c.burst_on = f.integer("burst_on_us");
     c.burst_peak = f.number("burst_peak_multiplier");

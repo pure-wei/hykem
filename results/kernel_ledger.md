@@ -71,3 +71,15 @@ Base `3f072e2` plus V3 working tree. Source and configuration SHA-256 `6cf1cdb69
 | 复用 A 表 → 组内校准 | 同阈值与同到达轨迹。B 在 Burst / 5 ms 从 26.05k 升至 36.50k/s，在 Load-Shift / 2 ms 从 10.45k 升至 18.25k/s。C 的三轮达标档位均回退 CPU。 [开放到达](v4_sm89_groups_open_loop.csv) | 保留按组校准与 CPU 回退 |
 | 原生 TLS → 实际异步 GPU TLS | 三组各 24 条并发回归通过。正式基准吞吐 A 9801 → 3198、B 9927 → 3160、C 1882 → 833 handshakes/s。每握手 CPU 核时下降约 5%、4%、11%。 [完整 TLS](v4_sm89_tls_handshake.csv) | 保留实验路径，当前吞吐基线采用原生 TLS |
 | 迁移与 Profiling | `run_arch_suite.py` 在 sm_89 执行完整闭环，锁定 GPU UUID、真实目标架构和四核。NCU 权限受限，保留各组分段 CUDA Event。 [环境](v4_sm89_env.json) · [C 组 Event](v4_sm89_group_c_ncu_events.csv) | sm_120 待具备目标工具链与硬件时复验 |
+
+## 2026-12-05 · HyKEM V5 主机侧调度
+
+基线 `35459d3`，源码和配置 SHA-256 `76b8ce8fa9899a04317de06355621c76ef74d01ca57f4db5319cbb9ee9cb4032`。RTX 4070 Ti SUPER / sm_89，WSL2，CUDA 12.6.20，固定 `0,2,4,6`。使用 V4 代价表和到达网格做同口径复测。[完整报告](v5_sm89_report.md)
+
+| 对照 | 证据 | 决策 |
+|---|---|---|
+| 单 CPU flight → 允许独立工作块并行派发 | 专用回归在 V4 首轮报 `CPU fallback serialized independent jobs`，V5 通过。B Steady / 1 ms CPU 最高发压从 36.50k 升到 62.55k/s。仅做派发及预测改动时，Burst 和 Load-Shift 的混合路径在 1 ms 仍退回低档。[CPU 消融](v5_ablation/group_b_cpu_dispatch.csv) | 保留 CPU 快路径 |
+| 依赖旧忙批延迟 → 考虑 CPU 服务波与明确 GPU 余量 | 配置余量 1,000 µs。A/B 六个 1 ms 场景中，SLA 最高达标发压均到达 CPU 档。同发压中位 p99 最大增幅 1.7%。B Burst / 2 ms 重新校准在 V5 仍将 26.05k 提到 36.50k/s。[开放到达](v5_sm89_open_loop.csv) | 保留公开状态驱动的余量 |
+| TLS 单循环盲扫 → 4 个 BIO worker、就绪队列和协作执行 | A/B/C 固定批 64 并发吞吐 3,198/3,160/833 → 9,160/8,550/1,928 握手/s。每次挂起对应一次就绪恢复，CUDA 部分继续用原槽位与清理事件。TLS 工作池和计算工作池共用四核。[完整 TLS](v5_sm89_tls_handshake.csv) | 保留四核就绪驱动 |
+| 提交与 GPU 规划分锁，固定批 100/250 µs | A/64 消融中独立提交锁保留更短的提交临界区。固定批 250 µs 在该场景比 100 µs 高 7.2% 吞吐、低 14.3% p99。[TLS 消融](v5_ablation/tls_host.csv) | 保留独立提交锁与 250 µs 上限 |
+| 密码与迁移门禁 | 完整 11/11，调度器和 TLS 20 次通过。V4/V5 sm_89 SASS 完全一致，未变更 CUDA 算法。NCU 权限受限时已回退 CUDA Event，5090 尚待实机验证。[完整日志](v5_sm89_ctest.log) · [压力日志](v5_sm89_stress_ctest.log) | 保留原 GPU 内核与密码校验，实现 V5 架构复现 |

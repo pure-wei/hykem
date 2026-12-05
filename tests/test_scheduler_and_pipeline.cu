@@ -2,6 +2,7 @@
 #include "hykem/tls_bio.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <iostream>
 #include <set>
 #include <stdexcept>
@@ -173,12 +174,65 @@ void check_timeout_and_fallback(CpuWorkers& workers, GpuBackend& gpu, const Byte
     for (const auto& r : results) require(r.status==CompletionStatus::success,"SLA route produced invalid output");
 }
 
+void check_cpu_dispatch(CpuWorkers& workers, GpuBackend& gpu, const Bytes& share) {
+    auto settings = options(SchedulingPolicy::sla_hybrid);
+    settings.cpu_batch = 1;
+    settings.max_wait_us = 2'000;
+    settings.min_gpu_batch = 128;
+    HybridScheduler scheduler(workers, &gpu, model(), settings);
+    unsigned completed = 0;
+    for (std::size_t i = 0; i < workers.size(); ++i) {
+        scheduler.submit(gpu.group(), share, Clock::now(), [&](ScheduledResult result) {
+            require(!result.token && result.status == CompletionStatus::success, "CPU fallback failed");
+            ++completed;
+        });
+    }
+    scheduler.poll();
+    require(scheduler.stats().cpu_requests == workers.size(), "CPU fallback serialized independent jobs");
+    scheduler.drain();
+    require(completed == workers.size(), "missing CPU fallback completion");
+}
+
+void check_cooperative_cpu(CpuWorkers& workers, GpuBackend& gpu, const Bytes& share) {
+    using namespace std::chrono_literals;
+    auto settings = options(SchedulingPolicy::sla_hybrid);
+    settings.cooperative = true;
+    settings.max_wait_us = 250;
+    settings.planning_sla_us = 1'000;
+    settings.gpu_reserve_us = 1'000;
+    HybridScheduler scheduler(workers, &gpu, model(), settings);
+    constexpr unsigned per_worker = 64;
+    const auto total = workers.size() * per_worker;
+    std::atomic<unsigned> terminal{0}, success{0};
+    auto signal = scheduler.work_signal();
+    const auto until = Clock::now() + 2s;
+    workers.run_cooperative([&](std::size_t) {
+        for (unsigned i = 0; i < per_worker; ++i) {
+            scheduler.submit(gpu.group(), share, Clock::now(), [&](ScheduledResult r) {
+                if (!r.token && r.status == CompletionStatus::success) ++success;
+                ++terminal;
+            });
+        }
+        while (terminal.load() != total && Clock::now() < until) {
+            const auto ticket = signal->ticket();
+            if (!scheduler.poll() && terminal.load() != total) {
+                signal->wait_until(ticket, until);
+            }
+        }
+    });
+    scheduler.drain();
+    require(terminal == total && success == total && scheduler.stats().gpu_requests == 0,
+            "cooperative CPU dispatch lost a request or spent reserved GPU slack");
+}
+
 void check_tls(CpuWorkers& workers, GpuBackend& gpu, const char* certs) {
     using namespace std::chrono_literals;
     const auto group = gpu.group();
     const TlsBioContexts contexts(std::string(spec(group).name), certs);
     require(contexts.handshake_concurrent(16,3s,10us).completed==16,"native concurrent BIO failed");
     auto opts = options(SchedulingPolicy::fixed_batch_gpu);
+    opts.cooperative = true;
+    opts.max_wait_us = 250;
     HybridScheduler scheduler(workers,&gpu,model(),opts);
     auto submit = [&](Bytes key_share, TlsKemCompletion complete) {
         scheduler.submit(group,std::move(key_share),Clock::now(),[complete=std::move(complete)](ScheduledResult result) {
@@ -190,14 +244,15 @@ void check_tls(CpuWorkers& workers, GpuBackend& gpu, const char* certs) {
             complete(TlsKemResult{std::move(r.share),std::move(r.shared_secret)});
         });
     };
-    const auto async = contexts.handshake_concurrent(24,3s,10us,submit,[&] { return scheduler.poll(); });
+    const auto async = contexts.handshake_parallel(workers, 24, 24, 3s, false, submit,
+        [&] { return scheduler.poll(); }, {scheduler.work_signal(), [&] { return scheduler.next_wake(); }});
     scheduler.drain();
-    require(async.completed==24 && async.provider_submissions==24 && async.async_pauses>=24 &&
-            scheduler.stats().gpu_requests==24 && scheduler.stats().peak_in_flight==2,
+    require(async.completed==24 && async.provider_submissions==24 && async.async_pauses>0 &&
+            async.async_pauses==async.async_resumes && async.async_pauses<=24 && scheduler.stats().gpu_requests==24,
             "TLS group did not complete GPU-backed asynchronous handshakes");
     std::cout << async.completed << " async TLS " << spec(group).name << " sessions, " << async.provider_submissions
               << " actual provider submissions, " << async.async_pauses
-              << " WANT_ASYNC observations, two GPU slots used\n";
+              << " ready-only reschedules across " << workers.size() << " BIO workers\n";
 }
 
 }  // namespace
@@ -218,6 +273,8 @@ int main(int argc, char** argv) {
             check_group_batches(workers, gpu);
             check_rejected_batch(workers, gpu, public_key.share);
             check_timeout_and_fallback(workers, gpu, public_key.share);
+            check_cpu_dispatch(workers, gpu, public_key.share);
+            check_cooperative_cpu(workers, gpu, public_key.share);
             check_tls(workers, gpu, argv[1]);
         }
         std::cout << "scheduler and pipeline checks passed\n";

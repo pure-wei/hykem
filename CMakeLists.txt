@@ -37,7 +37,7 @@ hykem_warnings(hykem_workers)
 
 add_library(hykem_tls src/tls/tls_bio.cpp src/tls/async_kem_provider.cpp)
 target_include_directories(hykem_tls PUBLIC include)
-target_link_libraries(hykem_tls PUBLIC OpenSSL::SSL OpenSSL::Crypto hykem_cpu Threads::Threads)
+target_link_libraries(hykem_tls PUBLIC OpenSSL::SSL OpenSSL::Crypto hykem_cpu hykem_workers Threads::Threads)
 hykem_warnings(hykem_tls)
 
 foreach(name IN ITEMS bench_primitives bench_hybrid_cpu bench_tls_bio)

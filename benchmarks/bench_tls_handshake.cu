@@ -5,6 +5,7 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <ctime>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -18,16 +19,18 @@ using Clock = std::chrono::steady_clock;
 
 constexpr unsigned worker_count = 4;
 constexpr auto deadline = 10s;
-constexpr auto poll_interval = 10us;
+
 
 struct Options {
     std::string group, model, output;
     std::string certs = HYKEM_CERT_DIR;
     std::string cpus = "0,2,4,6";
     unsigned connections = 512;
-    unsigned concurrency = 64;
+    std::vector<unsigned> concurrency{64, 128, 256};
     unsigned rounds = 5;
     unsigned batch = 16;
+    unsigned max_wait_us = 250;
+    unsigned planning_sla_us = 5'000;
 };
 
 unsigned positive(const std::string& value) {
@@ -37,6 +40,17 @@ unsigned positive(const std::string& value) {
     const auto n = std::stoul(value);
     if (n == 0 || n > 1'000'000) throw std::invalid_argument("expected an integer in [1, 1000000]");
     return static_cast<unsigned>(n);
+}
+
+std::vector<unsigned> concurrency_levels(std::string value) {
+    std::vector<unsigned> levels;
+    while (true) {
+        const auto comma = value.find(',');
+        levels.push_back(positive(value.substr(0, comma)));
+        if (comma == std::string::npos) break;
+        value.erase(0, comma + 1);
+    }
+    return levels;
 }
 
 Options parse_options(int argc, char** argv) {
@@ -51,14 +65,20 @@ Options parse_options(int argc, char** argv) {
         else if (flag == "--certs") options.certs = value;
         else if (flag == "--cpus") options.cpus = value;
         else if (flag == "--connections") options.connections = positive(value);
-        else if (flag == "--concurrency") options.concurrency = positive(value);
+        else if (flag == "--concurrency") options.concurrency = concurrency_levels(value);
         else if (flag == "--rounds") options.rounds = positive(value);
         else if (flag == "--batch") options.batch = positive(value);
+        else if (flag == "--max-wait-us") options.max_wait_us = positive(value);
+        else if (flag == "--planning-sla-us") options.planning_sla_us = positive(value);
         else throw std::invalid_argument("unknown option " + flag);
     }
-    if (options.group.empty() || options.model.empty() || options.concurrency < worker_count ||
-        options.connections < options.concurrency || options.batch > options.concurrency) {
-        throw std::invalid_argument("require --group and --model with 4 <= concurrency <= connections and batch <= concurrency");
+    if (options.group.empty() || options.model.empty() || options.max_wait_us > options.planning_sla_us) {
+        throw std::invalid_argument("require --group and --model with hold time within the planning SLA");
+    }
+    for (const auto concurrency : options.concurrency) {
+        if (concurrency < worker_count || concurrency > options.connections || options.batch > concurrency) {
+            throw std::invalid_argument("require 4 <= concurrency <= connections and batch <= concurrency");
+        }
     }
     return options;
 }
@@ -101,48 +121,47 @@ struct Measurement {
     SchedulerStats scheduler;
     double wall_us = 0;
     double cpu_us = 0;
+    double process_cpu_us = 0;
 };
 
 std::uint64_t worker_cpu_ns(const CpuWorkers& workers) {
     return current_thread_cpu_ns() + workers.background_cpu_ns();
 }
 
-unsigned lane_share(unsigned total, unsigned lanes, unsigned lane) {
-    return total / lanes + (lane < total % lanes ? 1 : 0);
+enum class Mode { native, fixed, sla };
+
+const char* mode_name(Mode mode) {
+    switch (mode) {
+        case Mode::native: return "native_openssl_tls";
+        case Mode::fixed: return "hykem_async_tls_fixed";
+        case Mode::sla: return "hykem_async_tls_sla";
+    }
+    throw std::invalid_argument("unknown TLS measurement mode");
 }
 
 Measurement native_round(const TlsBioContexts& contexts, CpuWorkers& workers,
                          unsigned connections, unsigned concurrency) {
-    Measurement result;
-    std::array<TlsConcurrentStats, worker_count> lanes;
+    const auto process_start = std::clock();
     const auto cpu_start = worker_cpu_ns(workers);
     const auto start = Clock::now();
-    workers.run(lanes.size(), [&](std::size_t lane) {
-        lanes[lane] = contexts.handshake_concurrent(
-            lane_share(connections, lanes.size(), lane), deadline, poll_interval, {}, {},
-            lane_share(concurrency, lanes.size(), lane), true);
-    });
-    result.wall_us = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
-    result.cpu_us = (worker_cpu_ns(workers) - cpu_start) / 1000.0;
-    result.tls.samples.reserve(connections);
-    for (const auto& lane : lanes) {
-        result.tls.completed += lane.completed;
-        result.tls.samples.insert(result.tls.samples.end(), lane.samples.begin(), lane.samples.end());
-    }
-    return result;
+    auto tls = contexts.handshake_parallel(workers, connections, concurrency, deadline, true);
+    const auto wall = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+    const auto cpu = (worker_cpu_ns(workers) - cpu_start) / 1000.0;
+    return {std::move(tls), {}, wall, cpu, (std::clock() - process_start) * 1e6 / CLOCKS_PER_SEC};
 }
 
 Measurement async_round(const TlsBioContexts& contexts, CpuWorkers& workers, GpuBackend& gpu,
-                        const CostModel& model, Group group, const Options& options, unsigned connections) {
-    constexpr unsigned max_wait_us = 250;
+                        const CostModel& model, Group group, const Options& options, unsigned connections,
+                        unsigned concurrency, SchedulingPolicy policy) {
     const SchedulerOptions settings{
-        SchedulingPolicy::fixed_batch_gpu, 5'000'000u, max_wait_us, options.batch, 1u, options.batch,
-        2u, options.concurrency, 2u, static_cast<unsigned>(poll_interval.count()), 0.0
+        policy, 10'000'000u, options.max_wait_us, options.batch, 4u, options.batch,
+        2u, concurrency, 2u, 10u, 0.20, true, options.planning_sla_us, 1'000u
     };
     HybridScheduler scheduler(workers, &gpu, model, settings);
+    const auto process_start = std::clock();
     const auto cpu_start = worker_cpu_ns(workers);
     const auto start = Clock::now();
-    auto tls = contexts.handshake_concurrent(connections, deadline, poll_interval,
+    auto tls = contexts.handshake_parallel(workers, connections, concurrency, deadline, true,
         [&](Bytes share, TlsKemCompletion completion) {
             scheduler.submit(group, std::move(share), SchedulerClock::now(),
                 [completion = std::move(completion)](ScheduledResult result) {
@@ -153,15 +172,17 @@ Measurement async_round(const TlsBioContexts& contexts, CpuWorkers& workers, Gpu
                     auto& response = *result.result;
                     completion(TlsKemResult{std::move(response.share), std::move(response.shared_secret)});
                 });
-        }, [&] { return scheduler.poll(); }, options.concurrency, true);
+        }, [&] { return scheduler.poll(); }, {scheduler.work_signal(), [&] { return scheduler.next_wake(); }});
     scheduler.drain();
     const auto wall = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
     const auto cpu = (worker_cpu_ns(workers) - cpu_start) / 1000.0;
-    if (tls.provider_submissions != connections || scheduler.stats().gpu_requests != connections ||
-        tls.async_pauses == 0) {
-        throw std::runtime_error("TLS async run did not use the GPU for every handshake");
+    const auto stats = scheduler.stats();
+    if (tls.provider_submissions != connections || tls.async_pauses != tls.async_resumes ||
+        (policy == SchedulingPolicy::fixed_batch_gpu && stats.gpu_requests != connections) ||
+        stats.gpu_requests + stats.cpu_requests != connections) {
+        throw std::runtime_error("TLS async run did not finish its scheduled KEM requests");
     }
-    return {std::move(tls), scheduler.stats(), wall, cpu};
+    return {std::move(tls), stats, wall, cpu, (std::clock() - process_start) * 1e6 / CLOCKS_PER_SEC};
 }
 
 void percentiles(std::ostream& out, const std::vector<TlsHandshakeSample>& samples,
@@ -178,13 +199,15 @@ void percentiles(std::ostream& out, const std::vector<TlsHandshakeSample>& sampl
     }
 }
 
-void write_round(std::ostream& out, const Options& options, bool async, unsigned round, const Measurement& result) {
+void write_round(std::ostream& out, const Options& options, Mode mode, unsigned concurrency,
+                 unsigned round, const Measurement& result) {
     if (result.tls.completed != options.connections || result.tls.samples.size() != result.tls.completed) {
         throw std::runtime_error("missing verified TLS handshake measurements");
     }
-    out << options.group << ',' << (async ? "hykem_async_tls" : "native_openssl_tls") << ','
-        << (async ? policy_name(SchedulingPolicy::fixed_batch_gpu) : "none") << ',' << round << ','
-        << result.tls.completed << ',' << options.concurrency << ',' << (async ? options.batch : 0) << ','
+    const auto policy = mode == Mode::native ? "none" : policy_name(
+        mode == Mode::fixed ? SchedulingPolicy::fixed_batch_gpu : SchedulingPolicy::sla_hybrid);
+    out << options.group << ',' << mode_name(mode) << ',' << policy << ',' << round << ','
+        << result.tls.completed << ',' << concurrency << ',' << (mode == Mode::native ? 0 : options.batch) << ','
         << result.wall_us << ',' << result.tls.completed * 1e6 / result.wall_us;
     percentiles(out, result.tls.samples, &TlsHandshakeSample::wall_us);
     out << ',' << result.cpu_us / result.tls.completed;
@@ -193,7 +216,11 @@ void write_round(std::ostream& out, const Options& options, bool async, unsigned
     out << ',' << result.tls.provider_submissions << ',' << result.tls.async_pauses
         << ',' << result.scheduler.gpu_requests << ',' << result.scheduler.gpu_batches
         << ',' << result.scheduler.gpu_tail_batches << ',' << result.scheduler.peak_in_flight
-        << ",\"" << options.cpus << "\"\n";
+        << ",\"" << options.cpus << "\"," << result.tls.async_resumes << ',' << result.tls.idle_waits
+        << ',' << result.tls.progress_cpu_ns / (1000.0 * result.tls.completed) << ',' << result.scheduler.cpu_requests
+        << ',' << worker_count << ',' << (mode == Mode::native ? 0 : options.max_wait_us)
+        << ',' << (mode == Mode::sla ? options.planning_sla_us : 0)
+        << ',' << result.process_cpu_us / result.tls.completed << '\n';
 }
 
 }  // namespace
@@ -202,7 +229,8 @@ int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "Usage: taskset -c 0,2,4,6 bench_tls_handshake --group GROUP --model YAML [--output CSV] "
-                         "[--cpus 0,2,4,6] [--certs DIR] [--connections 512] [--concurrency 64] [--rounds 5] [--batch 16]\n";
+                         "[--cpus 0,2,4,6] [--certs DIR] [--connections 512] [--concurrency 64,128,256] "
+                         "[--rounds 5] [--batch 16] [--max-wait-us 250] [--planning-sla-us 5000]\n";
             return 0;
         }
         auto options = parse_options(argc, argv);
@@ -233,19 +261,25 @@ int main(int argc, char** argv) {
                "p50_us,p95_us,p99_us,cpu_us_per_handshake,"
                "cert_verify_p50_us,cert_verify_p95_us,cert_verify_p99_us,"
                "negotiation_p50_us,negotiation_p95_us,negotiation_p99_us,"
-               "provider_submissions,async_pauses,gpu_requests,gpu_batches,gpu_tail_batches,peak_gpu_in_flight,cpu_affinity\n";
+               "provider_submissions,async_pauses,gpu_requests,gpu_batches,gpu_tail_batches,peak_gpu_in_flight,cpu_affinity,"
+               "async_resumes,idle_waits,scheduler_cpu_us_per_handshake,cpu_kem_requests,workers,max_wait_us,planning_sla_us,process_cpu_us_per_handshake\n";
 
-        native_round(contexts, workers, options.concurrency, options.concurrency);
-        async_round(contexts, workers, gpu, model, group, options, options.concurrency);
-        // Reverse the order each round while retaining the same batch and sample count.
-        for (unsigned round = 1; round <= options.rounds; ++round) {
-            for (const bool async : {round % 2 == 0, round % 2 != 0}) {
-                const auto result = async
-                    ? async_round(contexts, workers, gpu, model, group, options, options.connections)
-                    : native_round(contexts, workers, options.connections, options.concurrency);
-                write_round(out, options, async, round, result);
+        const auto measure = [&](Mode mode, unsigned connections, unsigned concurrency) {
+            if (mode == Mode::native) return native_round(contexts, workers, connections, concurrency);
+            const auto policy = mode == Mode::fixed ? SchedulingPolicy::fixed_batch_gpu : SchedulingPolicy::sla_hybrid;
+            return async_round(contexts, workers, gpu, model, group, options, connections, concurrency, policy);
+        };
+        constexpr std::array modes{Mode::native, Mode::fixed, Mode::sla};
+        for (const auto concurrency : options.concurrency) {
+            for (const auto mode : modes) measure(mode, concurrency, concurrency);
+            for (unsigned round = 1; round <= options.rounds; ++round) {
+                for (unsigned i = 0; i < modes.size(); ++i) {
+                    const auto mode = modes[(i + round - 1) % modes.size()];
+                    const auto result = measure(mode, options.connections, concurrency);
+                    write_round(out, options, mode, concurrency, round, result);
+                }
+                out.flush();
             }
-            out.flush();
         }
         if (!out) throw std::runtime_error("write TLS handshake CSV");
         return 0;
