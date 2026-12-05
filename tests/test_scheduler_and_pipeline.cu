@@ -174,6 +174,30 @@ void check_timeout_and_fallback(CpuWorkers& workers, GpuBackend& gpu, const Byte
     for (const auto& r : results) require(r.status==CompletionStatus::success,"SLA route produced invalid output");
 }
 
+void check_ready_batch_after_grouping_window(CpuWorkers& workers, GpuBackend& gpu, const Bytes& share) {
+    auto table = model();
+    table.batches[2].cpu_p95_us = 350;
+    auto opts = options(SchedulingPolicy::sla_hybrid);
+    opts.max_wait_us = 250;
+    opts.fixed_batch = 8;
+    opts.cpu_batch = 8;
+    opts.planning_sla_us = 20'000;
+    opts.allow_late_ready_gpu_batch = true;
+    HybridScheduler scheduler(workers, &gpu, std::move(table), opts);
+    const auto queued = Clock::now() - std::chrono::microseconds(500);
+    unsigned completed = 0;
+    for (unsigned i = 0; i < 8; ++i) {
+        scheduler.submit(gpu.group(), share, queued, [&](ScheduledResult result) {
+            require(result.status == CompletionStatus::success, "ready batch did not complete");
+            ++completed;
+        });
+    }
+    scheduler.poll();
+    require(scheduler.stats().gpu_requests == 8, "expired grouping window discarded an already ready GPU batch");
+    scheduler.drain();
+    require(completed == 8, "ready batch lost requests");
+}
+
 void check_cpu_dispatch(CpuWorkers& workers, GpuBackend& gpu, const Bytes& share) {
     auto settings = options(SchedulingPolicy::sla_hybrid);
     settings.cpu_batch = 1;
@@ -273,6 +297,7 @@ int main(int argc, char** argv) {
             check_group_batches(workers, gpu);
             check_rejected_batch(workers, gpu, public_key.share);
             check_timeout_and_fallback(workers, gpu, public_key.share);
+            check_ready_batch_after_grouping_window(workers, gpu, public_key.share);
             check_cpu_dispatch(workers, gpu, public_key.share);
             check_cooperative_cpu(workers, gpu, public_key.share);
             check_tls(workers, gpu, argv[1]);

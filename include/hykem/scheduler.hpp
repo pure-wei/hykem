@@ -44,7 +44,14 @@ struct SchedulerOptions {
     // Optional soft routing deadline (for TLS); p99_sla_us still expires work.
     unsigned planning_sla_us = 0;
     unsigned gpu_reserve_us = 0;
+    bool allow_late_ready_gpu_batch = false;
 };
+
+// Evaluate the production SLA cost policy on public state. The caller passes
+// validated options and costs, an eligible prefix, and remaining routing time.
+unsigned choose_gpu_batch(const CostModel& model, const SchedulerOptions& options,
+                          unsigned available, double remaining_us, std::size_t cpu_active,
+                          unsigned active_gpu);
 
 struct ScheduledResult {
     RequestId id;

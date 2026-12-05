@@ -100,7 +100,7 @@ private:
     std::unordered_map<std::string, std::vector<std::string>> data_;
 };
 
-Config load_config(const std::string& path) {
+Config load_config(const std::string& path, Group group) {
     Fields f(path);
     Config c{};
     c.affinity = f.word("cpu_affinity");
@@ -120,6 +120,12 @@ Config load_config(const std::string& path) {
     c.scheduler.poll_us = f.integer("poll_us");
     c.scheduler.gpu_contention_weight = f.number("gpu_contention_weight");
     c.scheduler.gpu_reserve_us = f.integer("gpu_reserve_us", 1000);
+    c.scheduler.planning_sla_us = f.integer("planning_sla_us", 0);
+    const auto p256_planning_sla = f.integer("p256_planning_sla_us", c.scheduler.planning_sla_us);
+    if (group == Group::p256_mlkem768) {
+        c.scheduler.planning_sla_us = p256_planning_sla;
+        c.scheduler.allow_late_ready_gpu_batch = p256_planning_sla != 0;
+    }
     c.burst_period = f.integer("burst_period_us");
     c.burst_on = f.integer("burst_on_us");
     c.burst_peak = f.number("burst_peak_multiplier");
@@ -305,12 +311,15 @@ int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "Options: --config FILE --model FILE --reuse-model FILE --output CSV --trace CSV\n"
-                         "         --group X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024\n";
+                         "         --group X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024\n"
+                         "         --core-budget 2|4|8 --scenario Steady|Burst|Load-Shift\n";
             return 0;
         }
         std::string config = HYKEM_OPEN_CONFIG, output_path, trace_path;
         std::optional<std::string> model_path, reuse_path;
         std::optional<Group> selected_group;
+        std::optional<unsigned> selected_scenario;
+        unsigned core_budget = 4;
         for (int i=1; i<argc; ++i) {
             const std::string arg = argv[i];
             if (++i == argc) throw std::invalid_argument("missing argument for " + arg);
@@ -320,13 +329,23 @@ int main(int argc, char** argv) {
             else if (arg=="--group") selected_group=parse_group(argv[i]);
             else if (arg=="--output") output_path=argv[i];
             else if (arg=="--trace") trace_path=argv[i];
+            else if (arg=="--core-budget") {
+                const std::string_view value = argv[i];
+                if (value != "2" && value != "4" && value != "8")
+                    throw std::invalid_argument("--core-budget must be 2, 4 or 8");
+                core_budget = value.front() - '0';
+            } else if (arg=="--scenario") {
+                const auto it = std::find(scenario_names.begin(), scenario_names.end(), std::string_view(argv[i]));
+                if (it == scenario_names.end()) throw std::invalid_argument("unknown --scenario");
+                selected_scenario = static_cast<unsigned>(it - scenario_names.begin());
+            }
             else throw std::invalid_argument("unknown option " + arg);
         }
         if (reuse_path && !model_path) throw std::invalid_argument("--reuse-model requires --model");
         const auto group = selected_group.value_or(Group::x25519_mlkem768);
         // Preserve the historical CSV schema when using the original options.
         const bool record_group = selected_group.has_value() || reuse_path.has_value();
-        const auto cfg = load_config(config);
+        const auto cfg = load_config(config, group);
         const auto model = CostModel::load(model_path.value_or(HYKEM_COST_MODEL));
         const auto buckets = model.buckets();
         std::optional<CostModel> reuse_model;
@@ -351,7 +370,7 @@ int main(int argc, char** argv) {
         const auto cpus = cpu_affinity();
         std::ostringstream affinity;
         for (const auto c : cpus) affinity << (affinity.tellp() ? "," : "") << c;
-        if (cpus.size()!=4 || affinity.str()!=cfg.affinity) {
+        if (cpus.size()!=core_budget || affinity.str()!=cfg.affinity) {
             throw std::invalid_argument("run with taskset -c " + cfg.affinity);
         }
 #ifndef OQS_ENABLE_KEM_ml_kem_768_x86_64
@@ -395,6 +414,7 @@ int main(int argc, char** argv) {
             trace_file << '\n';
         }
         for (unsigned scenario=0; scenario<scenario_names.size(); ++scenario) {
+            if (selected_scenario && *selected_scenario != scenario) continue;
             for (const auto rate : cfg.rates) {
                 for (unsigned round=1; round<=cfg.rounds; ++round) {
                     const auto trace=arrival_trace(scenario,rate,round,cfg);

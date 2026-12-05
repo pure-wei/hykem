@@ -83,3 +83,14 @@ Base `3f072e2` plus V3 working tree. Source and configuration SHA-256 `6cf1cdb69
 | TLS 单循环盲扫 → 4 个 BIO worker、就绪队列和协作执行 | A/B/C 固定批 64 并发吞吐 3,198/3,160/833 → 9,160/8,550/1,928 握手/s。每次挂起对应一次就绪恢复，CUDA 部分继续用原槽位与清理事件。TLS 工作池和计算工作池共用四核。[完整 TLS](v5_sm89_tls_handshake.csv) | 保留四核就绪驱动 |
 | 提交与 GPU 规划分锁，固定批 100/250 µs | A/64 消融中独立提交锁保留更短的提交临界区。固定批 250 µs 在该场景比 100 µs 高 7.2% 吞吐、低 14.3% p99。[TLS 消融](v5_ablation/tls_host.csv) | 保留独立提交锁与 250 µs 上限 |
 | 密码与迁移门禁 | 完整 11/11，调度器和 TLS 20 次通过。V4/V5 sm_89 SASS 完全一致，未变更 CUDA 算法。NCU 权限受限时已回退 CUDA Event，5090 尚待实机验证。[完整日志](v5_sm89_ctest.log) · [压力日志](v5_sm89_stress_ctest.log) | 保留原 GPU 内核与密码校验，实现 V5 架构复现 |
+
+## 2026-12-06 · HyKEM V6 侧信道与复现
+
+基线 `11e83a9`，RTX 4070 Ti SUPER / `sm_89`，CUDA 12.6.20。主矩阵固定四核 `0,2,4,6`，附 Group B `0,2` 两核消融。期望队列增长门槛和实际请求 SLA 沿用冻结的 V5 实验标准。[V6 报告](v6_sm89_report.md)
+
+| 对照 | 证据 | 决策 |
+|---|---|---|
+| V5 过窗退出 → GPU 空闲时接纳一个就绪满批 | V5 在回归中拒绝已满足剩余 SLA 的就绪批。不限量候选在 B Steady / 5 ms、62.55k/s 仅 1/3 达标。保留 GPU 空闲和满批限制。 [不限量消融](v6_ablation/b_unbounded_late_gpu.csv) | 仅在 P-256 启用有限接纳 |
+| P-256 GPU 规划上限 2 / 2.5 ms | 聚焦消融两档均 3/3，2 ms 上限的 p99 更低。最终全网格 B 组 Steady / 5 ms、62.55k/s 为 **3/3**，中位 p99 **1255.5 µs**。 [2 ms 上限](v6_ablation/b_cap_2000.csv) · [2.5 ms 上限](v6_ablation/b_cap_2500.csv) · [最终全网格](v6_sm89_open_loop.csv) | 保留 P-256 的 2 ms 上限 |
+| dudect 与 CUDA 静态检查 | 每面板 200,000 样本，12 面板最大绝对 t 为 2.263，正式门禁通过。目标 SASS 与 V5 相同，16 个变体的 LOCAL/STACK 和 LDL/STL 均为零。 [时序 JSON](v6_dudect_sm89.json) · [静态检查](v6_constant_time_audit.md) | 保留统计门禁，结论限于指定平台和样本 |
+| 论文自动出图和预算消融 | 4 组矢量 PDF / PNG / LaTeX，12/12 CTest，调度器/TLS 20/20。NCU 权限受限时保留 CUDA Event。 [图表](figures_sm89/) · [预算 CSV](v6_sm89_core_budgets.csv) | 保留可复现脚本，5090 实机待测 |

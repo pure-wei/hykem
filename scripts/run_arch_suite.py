@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Build, verify, calibrate and measure HyKEM V5 on four Linux CPU cores."""
+"""Build, verify, calibrate and measure HyKEM V6 on Linux."""
 
 import argparse
 import csv
 import hashlib
+import importlib.util
+import json
 import os
 import re
 import shlex
@@ -40,16 +42,37 @@ def output(*args, env=None):
     return subprocess.check_output(list(map(str, args)), cwd=ROOT, env=env, text=True).strip()
 
 
+def physical_core(cpu):
+    topology = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology")
+    return tuple((topology / name).read_text().strip() for name in ("physical_package_id", "core_id"))
+
+
 def affinity(cpus):
     if not re.fullmatch(r"\d+(,\d+){3}", cpus):
         raise ValueError("--cpus requires four comma-separated CPU numbers")
     ids = list(map(int, cpus.split(",")))
     if len(set(ids)) != 4 or not set(ids) <= os.sched_getaffinity(0):
         raise ValueError("--cpus must identify four different CPUs available to this process")
-    siblings = [Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list") for cpu in ids]
-    if all(path.is_file() for path in siblings) and len({path.read_text().strip() for path in siblings}) != 4:
+    if len({physical_core(cpu) for cpu in ids}) != 4:
         raise ValueError("--cpus must identify one hardware thread per physical core")
     return ",".join(map(str, sorted(ids)))
+
+
+def budget_masks(cpus, budgets):
+    if not budgets:
+        return {}
+    base = list(map(int, cpus.split(",")))
+    chosen = {physical_core(cpu) for cpu in base}
+    for cpu in sorted(os.sched_getaffinity(0)):
+        if len(base) >= max(budgets):
+            break
+        core = physical_core(cpu)
+        if core not in chosen:
+            chosen.add(core)
+            base.append(cpu)
+    if max(budgets) > len(base):
+        raise ValueError(f"{max(budgets)} physical cores requested, {len(base)} available")
+    return {budget: ",".join(map(str, sorted(base[:budget]))) for budget in sorted(budgets)}
 
 
 def device_environment(arch):
@@ -72,17 +95,12 @@ def device_environment(arch):
     return "sm_" + device[2].replace(".", ""), device, env
 
 
-def effective_config(name, cpus, scratch):
-    original = ROOT / "configs" / name
-    content = original.read_text()
-    effective, count = re.subn(r"(?m)^cpu_affinity\s+[^#\n]+", f"cpu_affinity {cpus}", content)
+def pin_config(original, cpus, destination):
+    effective, count = re.subn(r"(?m)^cpu_affinity\s+[^#\n]+", f"cpu_affinity {cpus}", original.read_text())
     if count != 1:
         raise ValueError(f"expected one cpu_affinity setting in {original}")
-    if content == effective:
-        return original
-    path = scratch / name
-    path.write_text(effective)
-    return path
+    destination.write_text(effective)
+    return destination
 
 
 def read_rows(path):
@@ -170,10 +188,10 @@ def compare_open_loop(old, current):
     previous = defaultdict(list)
     for r in old:
         previous[r["group"], r["scenario"], int(r["sla_us"]), r["policy"], int(r["target_rate"])].append(r)
-    lines = ["### V4 / V5 matched arrival grids", "",
+    lines = ["### V5 / V6 matched arrival grids", "",
              "Highest sustainable offered rate / successful throughput in k requests/s, and p99 in µs. "
              "A dash means all tested points missed a gate in at least one round.", "",
-             "| Group | Scenario | SLA ms | V4 CPU | V4 SLA | V5 CPU | V5 SLA |",
+             "| Group | Scenario | SLA ms | V5 CPU | V5 SLA | V6 CPU | V6 SLA |",
              "|---|---|---:|---:|---:|---:|---:|"]
     for group in GROUPS.values():
         hybrid = "sla_hybrid" if group == GROUPS["a"] else "sla_hybrid_calibrated"
@@ -197,7 +215,7 @@ def write_report(path, arch, cpus, device, closed, arrivals, tls, resources, mod
     parent = path.parent
     tag = path.stem.removesuffix("_report")
     lines = [
-        f"# HyKEM V5 · {arch}", "",
+        f"# HyKEM V6 · {arch}", "",
         f"GPU **{device[1]}**, driver {device[3]}, four physical CPU cores `{cpus}`. "
         f"Source `{output('git', 'rev-parse', '--short', 'HEAD')}` and the measured working tree. "
         "Measurements use the same fixed TLS certificate and `TLS_AES_256_GCM_SHA384`.",
@@ -255,9 +273,9 @@ def write_report(path, arch, cpus, device, closed, arrivals, tls, resources, mod
                   + " · ".join(f"[Group {k.upper()} profile]({profile.name})" for k, profile in profiles.items()), ""])
     if controls:
         lines.extend(["### Same-key-size Group A control", "",
-            "The Group A binary built from the pre-V4 revision and the V4 binary ran the same closed matrix sequentially. "
+            "The pre-V4 and V6 Group A binaries ran the same closed matrix sequentially. "
             "This check measures potential implementation regressions with identical parameters.", "",
-            "| B | V3/V4 Graph p50 µs | V3/V4 Graph kernel µs |",
+            "| B | V3/V6 Graph p50 µs | V3/V6 Graph kernel µs |",
             "|---:|---:|---:|"])
         for b in BUCKETS:
             old = [r for r in controls if int(r["batch"]) == b and r["path"] == "gpu_overlap_graph"]
@@ -270,7 +288,7 @@ def write_report(path, arch, cpus, device, closed, arrivals, tls, resources, mod
         "A sustainable test point passes the pre-set success, p99, timeout and queue growth gates in all three repetitions. "
         "Each cell shows the highest sustainable offered rate / goodput in k req/s, then p99 in ms and median successful GPU share. "
         "Policies share each offered trace and the configured thresholds. Group A uses its original load grid. "
-        + ("V5 reuses the measured V4 cost tables and the exact V4 arrival grids. " if v4_control else
+        + ("V6 reuses the measured V4 cost tables and the exact V4 arrival grids. " if v4_control else
            "B/C grids bracket each group's measured B=16 CPU throughput. ") +
         f"[B arrivals]({tag}_group_b_open.conf) · [C arrivals]({tag}_group_c_open.conf)",
         "", "| Group | Scenario | SLA ms | CPU | Fixed (A) / Reuse A (B/C) | Group calibration |",
@@ -305,7 +323,7 @@ def write_report(path, arch, cpus, device, closed, arrivals, tls, resources, mod
         f"[Open-loop CSV]({tag}_open_loop.csv) · "
         + " · ".join(f"[Group {k.upper()} costs]({rel(model, parent)})" for k, model in models.items()), ""])
     if v4_control:
-        old = read_rows(ROOT / "results" / "v4_sm89_groups_open_loop.csv")
+        old = read_rows(ROOT / "results" / "v5_sm89_open_loop.csv")
         lines.extend(compare_open_loop(old, index))
     lines.extend(["## Complete TLS 1.3 handshake", "",
         "Medians across five interleaved rounds. Four pinned workers run the same original certificate validation, "
@@ -315,15 +333,15 @@ def write_report(path, arch, cpus, device, closed, arrivals, tls, resources, mod
         "", "| Group | Concurrent | Path | Handshakes/s | p50/p95/p99 µs | CPU µs/handshake | Cert p50 µs "
         "| Negotiation p50 µs (% of wall) | Scheduler CPU µs/handshake | GPU share |",
         "|---|---:|---|---:|---:|---:|---:|---:|---:|---:|"])
-    old_tls = read_rows(ROOT / "results" / "v4_sm89_tls_handshake.csv") if v4_control else []
+    old_tls = read_rows(ROOT / "results" / "v5_sm89_tls_handshake.csv") if v4_control else []
     modes = ("native_openssl_tls", "hykem_async_tls_fixed", "hykem_async_tls_sla")
     for group in GROUPS.values():
         for concurrency in (64, 128, 256):
             selections = [(mode, [r for r in tls if r["group"] == group and r["mode"] == mode
                                     and int(r["concurrency"]) == concurrency]) for mode in modes]
             if concurrency == 64 and old_tls:
-                selections[:0] = [("V4 " + mode, [r for r in old_tls if r["group"] == group and r["mode"] == mode])
-                                  for mode in ("native_openssl_tls", "hykem_async_tls")]
+                selections[:0] = [("V5 " + mode, [r for r in old_tls if r["group"] == group and r["mode"] == mode
+                                                   and int(r["concurrency"]) == concurrency]) for mode in modes]
             for mode, rows in selections:
                 wall = mid(rows, "p50_us")
                 cert, negotiation = mid(rows, "cert_verify_p50_us"), mid(rows, "negotiation_p50_us")
@@ -345,6 +363,100 @@ def write_report(path, arch, cpus, device, closed, arrivals, tls, resources, mod
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
+def summarize_budget(group, budget, mask, hybrid, closed, offered):
+    summaries = []
+    index = defaultdict(list)
+    for r in offered:
+        index[r["group"], r["scenario"], int(r["sla_us"]), r["policy"], int(r["target_rate"])].append(r)
+    closed_crossing = None
+    for batch in BUCKETS:
+        cpu, gpu = ([r for r in closed if r["group"] == group and int(r["batch"]) == batch and r["path"] == path]
+                    for path in ("cpu_avx2_mt", "gpu_overlap_graph"))
+        if len(cpu) != 7 or len(gpu) != 7:
+            raise ValueError(f"missing paired B={batch} measurements at {budget} cores")
+        pairs = zip(sorted(cpu, key=lambda r: int(r["round"])), sorted(gpu, key=lambda r: int(r["round"])))
+        ratios = [(float(c["p50_us"]) / float(g["p50_us"]),
+                   float(g["requests_per_s"]) / float(c["requests_per_s"])) for c, g in pairs]
+        if all(median(x) > 1 for x in zip(*ratios)):
+            closed_crossing = batch
+            break
+    for sla in SLAS:
+        cpu, gpu = (sustainable_points(index, group, "Steady", sla, policy)
+                    for policy in ("cpu_avx2_mt", hybrid))
+        active = [rate for rate, rows in gpu if all(float(r["gpu_success_ratio"]) > 0 for r in rows)]
+        cpu_points = dict(cpu)
+        crossings = [rate for rate, rows in gpu if rate in active and rate in cpu_points
+                     and mid(rows, "goodput") > mid(cpu_points[rate], "goodput")
+                     and mid(rows, "p99_us") < mid(cpu_points[rate], "p99_us")]
+        summary = dict(group=group, cores=budget, affinity=mask, sla_us=sla,
+                       first_closed_gpu_batch=closed_crossing,
+                       first_steady_offload_rate=min(active, default=None),
+                       first_steady_cpu_gpu_crossover=min(crossings, default=None))
+        for label, passing in (("cpu", cpu), ("sla", gpu)):
+            rate, rows = passing[-1] if passing else (None, None)
+            summary.update({f"{label}_max_rate": rate,
+                            f"{label}_goodput": round(mid(rows, "goodput"), 3) if rows else None,
+                            f"{label}_p99_us": round(mid(rows, "p99_us"), 3) if rows else None,
+                            f"{label}_gpu_share": mid(rows, "gpu_success_ratio") if rows else None})
+        summaries.append(summary)
+    return summaries
+
+
+def core_budget_experiment(masks, selected_groups, arch, build, out, tag, overlap, arrivals,
+                           closed_config, open_configs, env):
+    """Keep a common arrival grid while profiling and calibrating each physical CPU budget."""
+    summaries = []
+    for budget, mask in masks.items():
+        if budget != 4:
+            directory = out / f"{tag}_cores{budget}"
+            directory.mkdir(parents=True, exist_ok=True)
+            config = pin_config(closed_config, mask, directory / "bench_v1.conf")
+        for key in selected_groups:
+            group = GROUPS[key]
+            if budget == 4:
+                closed, offered = read_rows(overlap[key]), read_rows(arrivals[key])
+            else:
+                closed_csv = directory / f"{key}_overlap.csv"
+                cost = directory / f"{key}_cost.yaml"
+                open_cfg = pin_config(open_configs[key], mask, directory / f"{key}_open.conf")
+                arrivals_csv = directory / f"{key}_open_loop.csv"
+                run("taskset", "-c", mask, build / "bench_hybrid_overlap", "--group", group,
+                    "--backend", "cuda_v2", "--config", config, "--output", closed_csv, env=env)
+                run(sys.executable, ROOT / "scripts" / "calibrate_v3_costs.py", "--arch", arch,
+                    "--group", group, "--input", closed_csv, "--output", cost, env=env)
+                run("taskset", "-c", mask, build / "bench_open_loop", "--group", group, "--config", open_cfg,
+                    "--model", cost, "--core-budget", budget, "--scenario", "Steady", "--output", arrivals_csv, env=env)
+                closed, offered = read_rows(closed_csv), read_rows(arrivals_csv)
+            hybrid = "sla_hybrid_calibrated" if budget == 4 and key != "a" else "sla_hybrid"
+            summaries.extend(summarize_budget(group, budget, mask, hybrid, closed, offered))
+    path = out / f"{tag}_core_budgets.csv"
+    with path.open("w", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=list(summaries[0]), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(summaries)
+    return path
+
+
+def append_timing_report(report, timing_result, timing_alarm, timing, audit, figures, budget_summary):
+    timing_csv = timing.with_suffix(".csv")
+    with report.open("a") as file:
+        file.write("\n## Timing and paper output\n\n")
+        verdict = "formal timing gate raised an alarm" if timing_alarm else "formal timing gate passed"
+        file.write(f"{timing_result['samples_per_panel']:,} samples per timing panel. The {verdict}. "
+                   "An absence of detected timing differences is not a formal side-channel proof.\n\n")
+        file.write("| Group | Panel | Peak absolute t | Crop | Peak checkpoint | Diverging |\n"
+                   "|---|---|---:|---|---:|---|\n")
+        for panel in timing_result["panels"]:
+            peak = panel["peak_abs_t"]
+            peak_text = f"{peak:.3f}" if peak is not None else "invalid"
+            file.write(f"| {panel['group']} | {panel['experiment']} | {peak_text} | {panel['peak_crop']} "
+                       f"| {panel['peak_sample_count']:,} | {panel['diverging']} |\n")
+        file.write(f"\n[Timing JSON]({timing.name}) · [Timing CSV]({timing_csv.name}) · [CUDA audit]({audit.name}) · "
+                   f"[Paper figures]({figures.name}/)\n")
+        if budget_summary:
+            file.write(f"\n[Physical CPU budgets]({budget_summary.name})\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arch", choices=("sm_89", "sm_120", "auto"), required=True)
@@ -357,7 +469,14 @@ def main():
     parser.add_argument("--cost-dir", type=Path, default=ROOT / "configs")
     parser.add_argument("--certs", type=Path, default=ROOT / "configs" / "certs")
     parser.add_argument("--bootstrap", action="store_true", help="build pinned OpenSSL and liboqs if absent")
-    parser.add_argument("--skip-ncu", action="store_true", help="collect CUDA Events only")
+    counters = parser.add_mutually_exclusive_group()
+    counters.add_argument("--skip-ncu", action="store_true", help="collect CUDA Events only")
+    counters.add_argument("--require-ncu", action="store_true", help="fail if actual counter tables are unavailable")
+    parser.add_argument("--core-budgets", help="optional comma-separated physical core budgets, e.g. 2,4,8")
+    parser.add_argument("--budget-groups", default="a,b,c", help="groups for the separate Steady ablation: a,b,c")
+    parser.add_argument("--timing-samples", type=int, default=200_000, help="formal timing samples per test panel")
+    parser.add_argument("--baseline-sass", type=Path, help="optional matching-architecture cuobjdump SASS control")
+    parser.add_argument("--full-offload-csv", type=Path, help="optional independent closed full-offload figure overlay")
     parser.add_argument("--jobs", type=int, default=min(os.cpu_count() or 1, 8))
     parser.add_argument("--freeze-v4-sm89", action="store_true", help="preserve the V4 sm_89 cost tables and rate grids")
     parser.add_argument("--stress-rounds", type=int, default=20, help="repeat the scheduler and parallel TLS CTest")
@@ -365,7 +484,18 @@ def main():
     args = parser.parse_args()
     if args.jobs < 1 or args.stress_rounds < 1:
         raise ValueError("--jobs and --stress-rounds must be positive")
+    if args.timing_samples < 200_000 or args.timing_samples % 2:
+        raise ValueError("formal timing requires an even sample count of at least 200,000 per panel")
+    if importlib.util.find_spec("matplotlib") is None:
+        raise ValueError("install requirements.txt with this Python interpreter before the suite")
     cpus = affinity(args.cpus)
+    budgets = args.core_budgets.split(",") if args.core_budgets else []
+    if not set(budgets) <= {"2", "4", "8"} or len(set(budgets)) != len(budgets):
+        raise ValueError("--core-budgets requires distinct values from 2,4,8")
+    masks = budget_masks(cpus, list(map(int, budgets)))
+    budget_groups = args.budget_groups.split(",")
+    if not set(budget_groups) <= set(GROUPS) or len(set(budget_groups)) != len(budget_groups):
+        raise ValueError("--budget-groups requires distinct values from a,b,c")
     arch, device, env = device_environment(args.arch)
     if args.freeze_v4_sm89 and (arch != "sm_89" or cpus != "0,2,4,6"):
         raise ValueError("V4 controls use sm_89 and CPUs 0,2,4,6")
@@ -385,7 +515,7 @@ def main():
     out = args.output_dir.resolve()
     costs = args.cost_dir.resolve()
     certs = args.certs.resolve()
-    tag = "v5_" + arch.replace("_", "")
+    tag = "v6_" + arch.replace("_", "")
     build = (args.build_dir or ROOT / ("build-" + tag.replace("_", "-"))).resolve()
     for directory in (out, costs):
         directory.mkdir(parents=True, exist_ok=True)
@@ -426,14 +556,18 @@ def main():
                                            stdout=subprocess.PIPE, check=True).stdout)
     resource_log.write_text(resource_log.read_text().replace(str(build) + "/", ""))
 
-    overlap, arrivals, tls, models, profiles = {}, {}, {}, {}, {}
+    audit = out / ("v6_constant_time_audit.md" if arch == "sm_89" else f"{tag}_constant_time_audit.md")
+    audit_control = ["--baseline-sass", args.baseline_sass.resolve()] if args.baseline_sass else []
+    run(sys.executable, ROOT / "scripts" / "audit_constant_time.py", "--build-dir", build, "--arch", arch,
+        "--cuobjdump", nvcc.parent / "cuobjdump", "--output", audit, *audit_control, env=env)
+
+    overlap, arrivals, tls, models, profiles, open_configs = {}, {}, {}, {}, {}, {}
+    counter_failures = []
+    budget_summary = None
     with tempfile.TemporaryDirectory(prefix=f"hykem-{tag}-", dir=out) as work:
         scratch = Path(work)
-        closed_config = effective_config("bench_v1.conf", cpus, scratch)
-        open_config = effective_config("bench_open_loop.conf", cpus, scratch)
-        if closed_config.parent == scratch:
-            shutil.copyfile(closed_config, out / f"{tag}_bench_v1.conf")
-        shutil.copyfile(open_config, out / f"{tag}_bench_open_loop.conf")
+        closed_config = pin_config(ROOT / "configs" / "bench_v1.conf", cpus, out / f"{tag}_bench_v1.conf")
+        open_config = pin_config(ROOT / "configs" / "bench_open_loop.conf", cpus, out / f"{tag}_bench_open_loop.conf")
         for key, group in GROUPS.items():
             overlap[key] = scratch / f"{tag}_group_{key}_overlap.csv"
             models[key] = costs / f"cost_model_{tag}_group_{key}.yaml"
@@ -464,6 +598,7 @@ def main():
                     group_config.write_text(re.sub(r"(?m)^rates [^\n]+", rates, open_config.read_text()))
                 else:
                     migration_config(overlap[key], open_config, group_config)
+            open_configs[key] = group_config
             run(*pinned, build / "bench_open_loop", "--group", group, "--config", group_config,
                 "--model", models[key], *strategy, "--output", arrivals[key], env=env)
         open_loop = merge(arrivals.values(), out / f"{tag}_open_loop.csv", 648)
@@ -473,6 +608,10 @@ def main():
             run(*pinned, build / "bench_tls_handshake", "--group", group, "--model", models[key],
                 "--certs", certs, "--cpus", cpus, "--output", tls[key], env=env)
         handshakes = merge(tls.values(), out / f"{tag}_tls_handshake.csv", 45)
+
+        if masks:
+            budget_summary = core_budget_experiment(masks, budget_groups, arch, build, out, tag, overlap, arrivals,
+                                                     closed_config, open_configs, env)
 
         for key, group in GROUPS.items():
             profiles[key] = out / f"{tag}_group_{key}_ncu.md"
@@ -487,12 +626,41 @@ def main():
                 # valid Event fallback is enough to close this stage.
                 if not event_csv.is_file() or not read_rows(event_csv):
                     raise
+            if args.require_ncu and "| Kernel |" not in profiles[key].read_text():
+                counter_failures.append(group)
 
+    timing = out / f"v6_dudect_{arch.replace('_', '')}.json"
+    timing_csv = timing.with_suffix(".csv")
+    timing.unlink(missing_ok=True)
+    timing_csv.unlink(missing_ok=True)
+    timing_args = [item for key in GROUPS for item in (f"--model-{key}", models[key])]
+    timing_alarm = False
+    try:
+        run(*pinned, build / "test_dudect_timing", "--samples", args.timing_samples, "--arch", arch,
+            "--json", timing, "--csv", timing_csv, *timing_args, env=env)
+    except subprocess.CalledProcessError:
+        if not timing.is_file() or not timing_csv.is_file():
+            raise
+        timing_alarm = True
 
+    timing_result = json.loads(timing.read_text())
+    if timing_result["arch"] != arch or timing_result["samples_per_panel"] != args.timing_samples or len(timing_result["panels"]) != 12:
+        raise ValueError("incomplete formal timing report")
+    timing_alarm |= not timing_result["gate_passed"]
     report = out / f"{tag}_report.md"
     write_report(report, arch, cpus, device, closed, open_loop, handshakes, resource_log, models, profiles, controls, certs,
                  args.freeze_v4_sm89, args.stress_rounds)
+    figures = out / f"figures_{arch.replace('_', '')}"
+    overlay = ["--full-offload-csv", args.full_offload_csv.resolve()] if args.full_offload_csv else []
+    run(sys.executable, ROOT / "scripts" / "generate_paper_figures.py", "--results-dir", out, "--arch", arch,
+        "--revision", "v6", "--out-dir", figures, *overlay, env=env)
+    append_timing_report(report, timing_result, timing_alarm, timing, audit, figures, budget_summary)
     print(report)
+    if timing_alarm or counter_failures:
+        failures = (["see the formal timing gate results"] if timing_alarm else [])
+        if counter_failures:
+            failures.append("NCU counter table missing for " + ", ".join(counter_failures))
+        raise RuntimeError("; ".join(failures))
 
 
 if __name__ == "__main__":

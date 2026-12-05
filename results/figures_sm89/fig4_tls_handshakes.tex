@@ -1,0 +1,36 @@
+% End-to-end TLS 1.3 handshakes
+% HyKEM inputs v6_sm89. In the preamble use \usepackage{booktabs}.
+% CPU times are microseconds per handshake. Negotiation share uses the ratio of medians.
+\begin{tabular}{lrrrrrr}
+\toprule
+Group & Concurrent & Route & Handshake/s & Negotiation share & Worker CPU & Process CPU \\
+\midrule
+A & 64 & Native OpenSSL & 9824 & 1.54\% & 419.22 & 419.23 \\
+A & 64 & Async fixed batch & 9155 & 34.18\% & 427.03 & 428.94 \\
+A & 64 & Async SLA & 9510 & 23.72\% & 430.42 & 431.56 \\
+A & 128 & Native OpenSSL & 9685 & 0.77\% & 427.51 & 427.55 \\
+A & 128 & Async fixed batch & 9185 & 23.44\% & 433.15 & 435.05 \\
+A & 128 & Async SLA & 9331 & 15.87\% & 439.50 & 440.34 \\
+A & 256 & Native OpenSSL & 9753 & 0.39\% & 424.62 & 424.65 \\
+A & 256 & Async fixed batch & 9474 & 13.19\% & 432.70 & 434.15 \\
+A & 256 & Async SLA & 9253 & 10.08\% & 432.06 & 432.59 \\
+B & 64 & Native OpenSSL & 8677 & 1.56\% & 450.84 & 450.88 \\
+B & 64 & Async fixed batch & 8095 & 36.25\% & 458.83 & 463.41 \\
+B & 64 & Async SLA & 9341 & 21.13\% & 443.50 & 444.50 \\
+B & 128 & Native OpenSSL & 8986 & 0.80\% & 465.88 & 465.89 \\
+B & 128 & Async fixed batch & 8744 & 22.42\% & 454.27 & 457.41 \\
+B & 128 & Async SLA & 9026 & 16.60\% & 449.59 & 451.63 \\
+B & 256 & Native OpenSSL & 8734 & 0.40\% & 452.79 & 452.80 \\
+B & 256 & Async fixed batch & 8436 & 12.45\% & 463.47 & 468.74 \\
+B & 256 & Async SLA & 9491 & 11.67\% & 445.64 & 446.76 \\
+C & 64 & Native OpenSSL & 1702 & 2.96\% & 2317.62 & 2317.89 \\
+C & 64 & Async fixed batch & 1828 & 34.42\% & 2241.64 & 2250.96 \\
+C & 64 & Async SLA & 1873 & 27.71\% & 2295.40 & 2295.63 \\
+C & 128 & Native OpenSSL & 1799 & 1.46\% & 2365.49 & 2365.72 \\
+C & 128 & Async fixed batch & 1897 & 21.63\% & 2255.13 & 2261.06 \\
+C & 128 & Async SLA & 1885 & 18.58\% & 2283.26 & 2283.41 \\
+C & 256 & Native OpenSSL & 1835 & 0.76\% & 2275.21 & 2275.44 \\
+C & 256 & Async fixed batch & 1893 & 12.97\% & 2259.85 & 2264.09 \\
+C & 256 & Async SLA & 1843 & 11.27\% & 2288.63 & 2288.87 \\
+\bottomrule
+\end{tabular}

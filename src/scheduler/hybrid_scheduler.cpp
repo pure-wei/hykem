@@ -108,6 +108,39 @@ const char* policy_name(SchedulingPolicy policy) {
     throw std::invalid_argument("unknown scheduling policy");
 }
 
+unsigned choose_gpu_batch(const CostModel& model, const SchedulerOptions& cfg,
+                          unsigned available, double remaining, std::size_t cpu_active, unsigned active) {
+    if (active >= cfg.max_in_flight || available < cfg.min_gpu_batch) return 0;
+    const double cpu_wave = cpu_cost(model.covering(cfg.cpu_batch));
+    const double cpu_delay = cpu_wave * cpu_active / cfg.cpu_batch;
+    // A GPU candidate must fit with room for one CPU service wave. This
+    // covers dispatch jitter and leaves room for arrivals behind the head.
+    const double gpu_budget = remaining - std::max(cpu_wave, double(cfg.gpu_reserve_us));
+    unsigned best = 0;
+    double best_rate = 0;
+    for (const auto& bucket : model.batches) {
+        const auto n = std::min(bucket.batch, available);
+        if (n >= cfg.min_gpu_batch) {
+            const double gpu_finish = gpu_cost(bucket) * (1 + cfg.gpu_contention_weight * active);
+            double cpu_finish = cpu_delay;
+            double gpu_alternative_cpu = 0;
+            for (auto waiting = n; waiting > 0;) {
+                const auto portion = std::min(waiting, cfg.cpu_batch);
+                gpu_alternative_cpu += cpu_cost(model.covering(portion));
+                waiting -= portion;
+            }
+            cpu_finish += gpu_alternative_cpu;
+            const auto rate = n / gpu_finish;
+            if (gpu_finish <= gpu_budget && gpu_finish < cpu_finish && rate > best_rate) {
+                best = n;
+                best_rate = rate;
+            }
+        }
+        if (n == available) break;
+    }
+    return best;
+}
+
 struct HybridScheduler::State {
     struct Job {
         RequestId id;
@@ -374,39 +407,6 @@ struct HybridScheduler::State {
         return count;
     }
 
-    unsigned choose_gpu(unsigned available, double remaining) const {
-        if (!gpu_available() || available < cfg.min_gpu_batch) return 0;
-        const auto active = active_gpu();
-        const double cpu_wave = cpu_cost(model.covering(cfg.cpu_batch));
-        const double cpu_delay = cpu_wave * cpu_active / cfg.cpu_batch;
-        // A GPU candidate must fit with room for one CPU service wave. This
-        // covers dispatch jitter and leaves room for arrivals behind the head.
-        const double gpu_budget = remaining - std::max(cpu_wave, double(cfg.gpu_reserve_us));
-        unsigned best = 0;
-        double best_rate = 0;
-        for (const auto& bucket : model.batches) {
-            const auto n = std::min(bucket.batch, available);
-            if (n >= cfg.min_gpu_batch) {
-                const double gpu_finish = gpu_cost(bucket) * (1 + cfg.gpu_contention_weight * active);
-                double cpu_finish = cpu_delay;
-                double gpu_alternative_cpu = 0;
-                for (auto waiting = n; waiting > 0;) {
-                    const auto portion = std::min(waiting, cfg.cpu_batch);
-                    gpu_alternative_cpu += cpu_cost(model.covering(portion));
-                    waiting -= portion;
-                }
-                cpu_finish += gpu_alternative_cpu;
-                const auto rate = n / gpu_finish;
-                if (gpu_finish <= gpu_budget && gpu_finish < cpu_finish && rate > best_rate) {
-                    best = n;
-                    best_rate = rate;
-                }
-            }
-            if (n == available) break;
-        }
-        return best;
-    }
-
     bool dispatch(SchedulerTime now) {
         if (!cpu_fallback.empty() && cpu.empty()) {
             cpu_submit(cpu_fallback);
@@ -414,10 +414,12 @@ struct HybridScheduler::State {
         }
         if (queue.empty()) return false;
         const auto age = elapsed(now, queue.front()->planned);
-        const auto planning_sla = cfg.planning_sla_us ? cfg.planning_sla_us : cfg.p99_sla_us;
+        const auto planning_sla = cfg.planning_sla_us ? std::min(cfg.planning_sla_us, cfg.p99_sla_us) : cfg.p99_sla_us;
         const auto remaining = planning_sla - age;
-        const bool plan_gpu = cfg.policy == SchedulingPolicy::sla_hybrid && age < cfg.max_wait_us &&
-                              remaining > cfg.gpu_reserve_us && gpu_available();
+        const bool within_grouping_window = age < cfg.max_wait_us;
+        const bool plan_gpu = cfg.policy == SchedulingPolicy::sla_hybrid && remaining > cfg.gpu_reserve_us &&
+                              (within_grouping_window || (cfg.allow_late_ready_gpu_batch &&
+                               queue.size() >= cfg.fixed_batch && active_gpu() == 0)) && gpu_available();
         const auto available = cfg.policy == SchedulingPolicy::fixed_batch_gpu || plan_gpu ? eligible_prefix() : 0;
         if (cfg.policy == SchedulingPolicy::fixed_batch_gpu && available != 0) {
             if (gpu_available() && (available >= cfg.fixed_batch || age >= cfg.max_wait_us)) {
@@ -427,10 +429,12 @@ struct HybridScheduler::State {
             return false;
         }
 
-        // Refuse to hold the oldest request past its grouping budget or
-        // dispatch a GPU batch whose expected finish exceeds its deadline.
-        if (plan_gpu) {
-            if (const auto count = choose_gpu(available, remaining)) {
+        // Do not build another queue on a busy GPU after the grouping
+        // window. An idle GPU may still take one full, already ready batch.
+        if (plan_gpu && (within_grouping_window || available >= cfg.fixed_batch)) {
+            const auto candidate = within_grouping_window ? available : cfg.fixed_batch;
+            const auto count = choose_gpu_batch(model, cfg, candidate, remaining, cpu_active, active_gpu());
+            if (count != 0 && (within_grouping_window || count == cfg.fixed_batch)) {
                 gpu_submit(count);
                 return true;
             }
