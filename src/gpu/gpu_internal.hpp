@@ -8,6 +8,8 @@
 namespace hykem::gpu_detail {
 
 using Clock = std::chrono::steady_clock;
+inline constexpr std::size_t mlkem1024_ek_bytes = 1568;
+inline constexpr std::size_t mlkem1024_ct_bytes = 1568;
 
 inline double microseconds(Clock::duration duration) {
     return std::chrono::duration<double, std::micro>(duration).count();
@@ -52,10 +54,10 @@ void launch_cuda_after_hash(KernelArgs args, unsigned grid, cudaStream_t stream,
                              const cudaEvent_t* phase_events, unsigned event_flags);
 void launch_cuda_ntt_pipeline(KernelArgs args, unsigned grid, cudaStream_t stream,
                               const cudaEvent_t* phase_events, unsigned event_flags);
-std::size_t cuda_v2_workspace_bytes(GpuImplementation impl, unsigned capacity);
-void launch_cuda_v2(GpuImplementation impl, KernelArgs args, unsigned grid, cudaStream_t stream,
+std::size_t cuda_v2_workspace_bytes(GpuImplementation impl, Group group, unsigned capacity);
+void launch_cuda_v2(GpuImplementation impl, Group group, KernelArgs args, unsigned grid, cudaStream_t stream,
                     const cudaEvent_t* phase_events, unsigned event_flags);
-std::size_t cupqc_workspace_stride();
-void launch_cupqc(KernelArgs args, unsigned grid, cudaStream_t stream);
+std::size_t cupqc_workspace_stride(Group group);
+void launch_cupqc(Group group, KernelArgs args, unsigned grid, cudaStream_t stream);
 
 }  // namespace hykem::gpu_detail

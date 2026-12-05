@@ -1,5 +1,4 @@
 #include "gpu_internal.hpp"
-#include "hykem/hybrid_cpu.hpp"
 
 #include <openssl/crypto.h>
 
@@ -11,35 +10,18 @@ namespace hykem::gpu_detail {
 namespace {
 
 #ifdef HYKEM_HAVE_CUPQC
-class DeviceBuffer {
-public:
-    explicit DeviceBuffer(std::size_t bytes) : bytes_(bytes) {
-        if (bytes_ != 0) require_cuda(cudaMalloc(&data, bytes_), "allocate cuPQC buffer");
-    }
-    ~DeviceBuffer() {
-        if (data != nullptr) {
-            cudaMemset(data, 0, bytes_);
-            cudaFree(data);
-        }
-    }
-    DeviceBuffer(const DeviceBuffer&) = delete;
-    DeviceBuffer& operator=(const DeviceBuffer&) = delete;
-
-    unsigned char* data = nullptr;
-
-private:
-    std::size_t bytes_;
-};
-
 using namespace cupqc::pk;
 using Encaps768 = decltype(ML_KEM_768() + Function<function::Encaps>() + Block() + BlockDim<128>());
 using Encaps1024 = decltype(ML_KEM_1024() + Function<function::Encaps>() + Block() + BlockDim<128>());
+static_assert(Encaps768::public_key_size == mlkem768_ek_bytes && Encaps768::ciphertext_size == mlkem768_ct_bytes);
+static_assert(Encaps1024::public_key_size == mlkem1024_ek_bytes && Encaps1024::ciphertext_size == mlkem1024_ct_bytes);
 
 template<class Descriptor>
 constexpr std::size_t workspace_stride = (Descriptor::workspace_size + 31u) / 32u * 32u;
 
 template <typename Descriptor>
 __global__ void encapsulate_kernel(KernelArgs args) {
+    static_assert(Descriptor::shared_secret_size == mlkem_secret_bytes && Descriptor::entropy_size == mlkem_secret_bytes);
     const unsigned item = blockIdx.x;
     if (item >= *args.actual) return;
     auto* ciphertext = args.ct + item * Descriptor::ciphertext_size;
@@ -55,55 +37,26 @@ __global__ void encapsulate_kernel(KernelArgs args) {
         static_cast<volatile unsigned char*>(scratch)[i] = 0;
     }
 }
-
-template <typename Descriptor>
-void cupqc_encapsulate(Group group, const unsigned char* public_key,
-                       unsigned char* ciphertext, std::array<unsigned char, 32>& secret) {
-    static_assert(Descriptor::shared_secret_size == 32, "ML-KEM shared-secret length");
-    static_assert(Descriptor::entropy_size == 32, "ML-KEM entropy length");
-    struct Entropy {
-        std::array<unsigned char, Descriptor::entropy_size> bytes{};
-        ~Entropy() { OPENSSL_cleanse(bytes.data(), bytes.size()); }
-    } entropy;
-    validate_kem_public_key(group, public_key, Descriptor::public_key_size);
-    make_encapsulation_coins(entropy.bytes.data(), entropy.bytes.size());
-
-    DeviceBuffer key(Descriptor::public_key_size), message(Descriptor::ciphertext_size);
-    DeviceBuffer shared_secret(Descriptor::shared_secret_size), random(Descriptor::entropy_size);
-    DeviceBuffer workspace(Descriptor::workspace_size), actual(sizeof(unsigned));
-    const unsigned one = 1;
-    require_cuda(cudaMemcpy(actual.data, &one, sizeof(one), cudaMemcpyHostToDevice), "upload batch count");
-    require_cuda(cudaMemcpy(key.data, public_key, Descriptor::public_key_size, cudaMemcpyHostToDevice), "upload ML-KEM public key");
-    require_cuda(cudaMemcpy(random.data, entropy.bytes.data(), entropy.bytes.size(), cudaMemcpyHostToDevice), "upload ML-KEM entropy");
-    OPENSSL_cleanse(entropy.bytes.data(), entropy.bytes.size());
-    encapsulate_kernel<Descriptor><<<1, Descriptor::BlockDim>>>(
-        {reinterpret_cast<unsigned*>(actual.data), key.data, random.data, message.data,
-         shared_secret.data, workspace.data});
-    require_cuda(cudaGetLastError(), "launch cuPQC encapsulation");
-    require_cuda(cudaMemcpy(ciphertext, message.data, Descriptor::ciphertext_size, cudaMemcpyDeviceToHost), "download ML-KEM ciphertext");
-    require_cuda(cudaMemcpy(secret.data(), shared_secret.data, secret.size(), cudaMemcpyDeviceToHost), "download ML-KEM shared secret");
-}
 #endif
-
 
 }  // namespace
 
-std::size_t cupqc_workspace_stride() {
+std::size_t cupqc_workspace_stride([[maybe_unused]] Group group) {
 #ifdef HYKEM_HAVE_CUPQC
-    return workspace_stride<Encaps768>;
+    return group == Group::p384_mlkem1024 ? workspace_stride<Encaps1024> : workspace_stride<Encaps768>;
 #else
     throw std::invalid_argument("cupqc_async requires a cuPQC-PK build");
 #endif
 }
 
-void launch_cupqc(KernelArgs args, unsigned grid, cudaStream_t stream) {
+void launch_cupqc([[maybe_unused]] Group group, KernelArgs args, unsigned grid, cudaStream_t stream) {
 #ifdef HYKEM_HAVE_CUPQC
-    static_assert(Encaps768::public_key_size == mlkem768_ek_bytes);
-    static_assert(Encaps768::ciphertext_size == mlkem768_ct_bytes);
-    static_assert(Encaps768::shared_secret_size == mlkem768_secret_bytes);
-    static_assert(Encaps768::entropy_size == mlkem768_secret_bytes);
-    encapsulate_kernel<Encaps768><<<grid, Encaps768::BlockDim, 0, stream>>>(args);
-    require_cuda(cudaGetLastError(), "launch cuPQC ML-KEM-768");
+    if (group == Group::p384_mlkem1024) {
+        encapsulate_kernel<Encaps1024><<<grid, Encaps1024::BlockDim, 0, stream>>>(args);
+    } else {
+        encapsulate_kernel<Encaps768><<<grid, Encaps768::BlockDim, 0, stream>>>(args);
+    }
+    require_cuda(cudaGetLastError(), "launch cuPQC ML-KEM");
 #else
     (void)args;
     (void)grid;
@@ -138,13 +91,9 @@ void gpu_encapsulate([[maybe_unused]] Group group,
         throw std::invalid_argument("inconsistent ML-KEM buffer lengths");
     }
     try {
-        if (group == Group::p384_mlkem1024) {
-            gpu_detail::cupqc_encapsulate<gpu_detail::Encaps1024>(group, public_key, ciphertext, shared_secret);
-        } else {
-            GpuBackend backend(GpuImplementation::cupqc_async, {1});
-            const auto batch = backend.submit_batch(0, public_key, public_key_bytes, 1, GpuExecution::eager);
-            backend.wait_batch(batch, ciphertext, ciphertext_bytes, shared_secret.data(), shared_secret.size());
-        }
+        GpuBackend backend(GpuImplementation::cupqc_async, {1}, false, group);
+        const auto batch = backend.submit_batch(0, public_key, public_key_bytes, 1, GpuExecution::eager);
+        backend.wait_batch(batch, ciphertext, ciphertext_bytes, shared_secret.data(), shared_secret.size());
     } catch (...) {
         OPENSSL_cleanse(shared_secret.data(), shared_secret.size());
         throw;

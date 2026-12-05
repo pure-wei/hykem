@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the architecture cost table from seven closed V3 rounds."""
+"""Build a cost table for one architecture and group from seven closed rounds."""
 import argparse
 import csv
 from collections import defaultdict
@@ -7,25 +7,45 @@ from pathlib import Path
 from statistics import median
 
 
+GROUP_A = "X25519MLKEM768"
+GROUPS = (GROUP_A, "SecP256r1MLKEM768", "SecP384r1MLKEM1024")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arch", required=True, choices=("sm_89", "sm_120"))
+    parser.add_argument("--group", choices=GROUPS, help="select a group from the closed results")
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
+    paths = defaultdict(list)
+    groups = set()
     with args.input.open() as file:
-        paths = defaultdict(list)
         for row in csv.DictReader(file):
+            group = row.get("group", GROUP_A)
+            if args.group is not None and group != args.group:
+                continue
+            groups.add(group)
             if row["path"] == "gpu_overlap_graph" and row["implementation"] != "cuda_v2":
                 raise ValueError("calibration requires the default native V2 kernel")
             paths[int(row["batch"]), row["path"]].append(row)
+    if not groups:
+        raise ValueError("no closed rounds for calibration" if args.group is None
+                         else f"no closed rounds for {args.group}")
+    if len(groups) != 1:
+        raise ValueError("input contains multiple groups, select one with --group")
+    group = groups.pop()
+    if group not in GROUPS:
+        raise ValueError(f"unknown group in closed results: {group}")
 
-    lines = [
-        "# Calibrated from " + args.input.name + ". All costs are in microseconds.",
+    lines = ["# Calibrated from " + args.input.name + ". All costs are in microseconds."]
+    if args.group is not None or group != GROUP_A:
+        lines.append(f"# Group: {group}")
+    lines.extend([
         "# B: [Tpre, Tx, Tg, Tcpu_kem, Tk, CPU p95, GPU p95]",
         f"arch: {args.arch}",
         "batches:",
-    ]
+    ])
     for b in (1, 4, 8, 16, 32, 64, 128):
         cpu, gpu = paths[b, "cpu_avx2_mt"], paths[b, "gpu_overlap_graph"]
         if any(len(rows) != 7 or {row["round"] for row in rows} != set("1234567")

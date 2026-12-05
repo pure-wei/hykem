@@ -151,10 +151,14 @@ def main():
                                               "cuda_v2_ntt", "cuda_v2_soa", "cuda_v2_aosoa"),
                         default="cuda_baseline")
     parser.add_argument("--output", type=Path, required=True, help="Markdown summary path")
+    parser.add_argument("--group", choices=("X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"))
+    parser.add_argument("--no-ncu", action="store_true", help="collect only CUDA Event timings")
     parser.add_argument("--events", action="store_true", help="also collect CUDA Event samples when counters work")
     args = parser.parse_args()
     cpus = read_affinity(args.config)
     bench = [str(args.bench.resolve()), "--config", str(args.config.resolve()), "--backend", args.backend]
+    if args.group:
+        bench.extend(["--group", args.group])
     args.output.parent.mkdir(parents=True, exist_ok=True)
     log_path = args.output.with_suffix(".log")
     event_path = args.output.with_name(args.output.stem + "_events.csv")
@@ -163,7 +167,7 @@ def main():
     event_rows = []
     failed = False
     with log_path.open("w") as log:
-        ncu = shutil.which("ncu")
+        ncu = None if args.no_ncu else shutil.which("ncu")
         for batch in dict.fromkeys(args.batch):
             if ncu:
                 metric_names = [*METRICS.values(), LOAD_SECTORS, LOAD_REQUESTS, *(f"{STALL_PREFIX}{reason}{STALL_SUFFIX}" for reason in STALL_REASONS)]
@@ -183,7 +187,8 @@ def main():
                     permission_failure = any(marker in result.stdout for marker in COUNTER_FAILURES)
                     failed |= not permission_failure
             else:
-                reasons.append(f"B={batch}: `ncu` was not found on PATH.")
+                reasons.append(f"B={batch}: Nsight Compute disabled by --no-ncu." if args.no_ncu
+                               else f"B={batch}: `ncu` was not found on PATH.")
             if args.backend != "cupqc_async":
                 result = capture(["taskset", "-c", cpus, *bench, "--batch", str(batch), "--diagnose"], log)
                 if result.returncode == 0:
@@ -202,7 +207,7 @@ def main():
             writer.writerows(event_rows)
 
     summary = [
-        "# Group A GPU profile", "",
+        f"# {args.group or 'Group A'} GPU profile", "",
         f"Backend `{args.backend}`, CPU set `{cpus}`. [Profiler log]({log_path.name})", "",
     ]
     if reasons:

@@ -6,9 +6,24 @@ namespace hykem::gpu_detail::mlkem768 {
 
 constexpr unsigned q = 3329;
 constexpr unsigned n = 256;
+
+// The fused 768/1024 path shares field, NTT and SHAKE primitives.
+template<unsigned Rank>
+struct Parameters {
+    static_assert(Rank == 3 || Rank == 4);
+    static constexpr unsigned eta1 = 2, eta2 = 2;
+    static constexpr unsigned du = Rank == 3 ? 10 : 11;
+    static constexpr unsigned dv = Rank == 3 ? 4 : 5;
+    static constexpr unsigned noise_polys = 2 * Rank + 1;
+    static constexpr unsigned cipher_polys = Rank + 1;
+    static constexpr unsigned polynomial_fields = Rank * Rank + Rank + noise_polys;
+    static constexpr unsigned ek_bytes = Rank * n * 3 / 2 + 32;
+    static constexpr unsigned ct_bytes = n * (Rank * du + dv) / 8;
+};
+
 constexpr unsigned k = 3;
-constexpr unsigned noise_count = 2 * k + 1;
-constexpr unsigned cipher_polys = k + 1;
+constexpr unsigned noise_count = Parameters<k>::noise_polys;
+constexpr unsigned cipher_polys = Parameters<k>::cipher_polys;
 using Coefficient = std::uint16_t;
 using Lane = std::uint64_t;
 constexpr unsigned matrix_rate = 168;

@@ -1,0 +1,10 @@
+ninja: no work to do.
+[1/9] Building CUDA object CMakeFiles/hykem_gpu.dir/src/gpu/mlkem_cuda_baseline.cu.o
+[2/9] Building CUDA object CMakeFiles/hykem_gpu.dir/src/gpu/mlkem_cuda_v2.cu.o
+[3/9] Linking CXX static library libhykem_gpu.a
+[4/9] Linking CXX executable bench_hybrid_overlap
+[5/9] Linking CXX executable bench_gpu_transfer
+[6/9] Linking CXX executable bench_open_loop
+[7/9] Linking CXX executable test_gpu_mlkem_graph
+[8/9] Linking CXX executable test_scheduler_and_pipeline
+[9/9] Linking CXX executable bench_tls_handshake

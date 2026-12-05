@@ -15,7 +15,6 @@
 namespace hykem {
 namespace {
 
-constexpr auto group_a = Group::x25519_mlkem768;
 using Microseconds = std::chrono::microseconds;
 double elapsed(SchedulerTime end, SchedulerTime start) {
     return std::chrono::duration<double, std::micro>(end - start).count();
@@ -172,14 +171,16 @@ struct HybridScheduler::State {
         for (auto& job : flight->jobs) emit(*job, terminal(*job, now), now, flight->token);
     }
 
-    std::shared_ptr<Flight> take(unsigned size) {
+    using Pending = std::deque<std::unique_ptr<Job>>;
+
+    std::shared_ptr<Flight> take(Pending& pending, unsigned size) {
         auto flight = std::make_shared<Flight>();
         flight->jobs.reserve(size);
         flight->started = SchedulerClock::now();
         while (size-- != 0) {
-            queue.front()->dispatched = flight->started;
-            flight->jobs.push_back(std::move(queue.front()));
-            queue.pop_front();
+            pending.front()->dispatched = flight->started;
+            flight->jobs.push_back(std::move(pending.front()));
+            pending.pop_front();
         }
         return flight;
     }
@@ -191,10 +192,11 @@ struct HybridScheduler::State {
                 auto& job = *flight->jobs[i];
                 try {
                     if (offloaded) {
-                        constexpr auto ek_size = mlkem768_ek_bytes;
-                        Bytes peer(job.share.begin() + ek_size, job.share.end());
-                        auto local = ecdhe_keygen(group_a);
-                        job.ecdhe_secret = ecdhe_derive(group_a, local, peer);
+                        const auto& definition = spec(job.group);
+                        const auto first = job.share.begin() + (definition.kem_first ? definition.kem_public_bytes : 0);
+                        Bytes peer(first, first + definition.ecdhe_share_bytes);
+                        auto local = ecdhe_keygen(job.group);
+                        job.ecdhe_secret = ecdhe_derive(job.group, local, peer);
                         job.ecdhe_public = std::move(local.public_key);
                     } else {
                         job.result = respond(job.group, Backend::liboqs, job.share);
@@ -217,19 +219,22 @@ struct HybridScheduler::State {
         }
     }
 
-    void cpu_submit(unsigned count) {
-        cpu = take(count);
+    void cpu_submit(Pending& pending) {
+        const auto count = static_cast<unsigned>(std::min<std::size_t>(cfg.cpu_batch, pending.size()));
+        cpu = take(pending, count);
         cpu->estimated_us = cpu_cost(model.covering(count));
         accounting.cpu_requests += count;
         post(cpu, false);
     }
 
     void gpu_submit(unsigned count) {
-        auto flight = take(count);
+        auto flight = take(queue, count);
+        const auto& definition = spec(gpu->group());
         Bytes keys;
-        keys.reserve(count * mlkem768_ek_bytes);
+        keys.reserve(count * definition.kem_public_bytes);
         for (const auto& job : flight->jobs) {
-            keys.insert(keys.end(), job->share.begin(), job->share.begin() + mlkem768_ek_bytes);
+            const auto first = job->share.begin() + (definition.kem_first ? 0 : definition.ecdhe_share_bytes);
+            keys.insert(keys.end(), first, first + definition.kem_public_bytes);
         }
         // Bad EKs are rejected by the common GPU ABI before launch. Isolate
         // them with the existing per-request CPU validation on this batch.
@@ -237,9 +242,7 @@ struct HybridScheduler::State {
             flight->token = gpu->submit_batch(flight->jobs.front()->id, keys.data(), keys.size(), count,
                                               GpuExecution::graph);
         } catch (const std::invalid_argument&) {
-            for (auto it = flight->jobs.rbegin(); it != flight->jobs.rend(); ++it) {
-                cpu_fallback.push_front(std::move(*it));
-            }
+            for (auto& job : flight->jobs) cpu_fallback.push_back(std::move(job));
             return;
         }
         auto& entry = flights.at(flight->token->slot);
@@ -265,21 +268,23 @@ struct HybridScheduler::State {
             const auto token = *flight->token;
             if (!flight->consumed && flight->unfinished.load(std::memory_order_acquire) == 0 && gpu->batch_ready(token)) {
                 const auto count = flight->jobs.size();
-                Bytes ct(count * mlkem768_ct_bytes);
+                const auto& definition = spec(gpu->group());
+                const auto ct_bytes = definition.kem_ciphertext_bytes;
+                Bytes ct(count * ct_bytes);
                 SecretBytes ss(count * mlkem768_secret_bytes);
                 gpu->wait_batch(token, ct.data(), ct.size(), ss.data(), ss.size());
                 flight->consumed = true;
                 for (std::size_t i = 0; i < count; ++i) {
                     auto& job = *flight->jobs[i];
-                    if (job.ecdhe_secret.size() != mlkem768_secret_bytes) continue;
+                    if (job.ecdhe_secret.size() != definition.ecdhe_secret_bytes) continue;
                     SecretBytes kem(mlkem768_secret_bytes);
                     std::memcpy(kem.data(), ss.data() + i * mlkem768_secret_bytes, mlkem768_secret_bytes);
-                    const auto* first = ct.data() + i * mlkem768_ct_bytes;
+                    const auto* first = ct.data() + i * ct_bytes;
                     try {
-                        auto combined = combine_shared_secret(group_a, job.ecdhe_secret, kem);
+                        auto combined = combine_shared_secret(job.group, job.ecdhe_secret, kem);
                         auto derived = derive_hybrid_key(combined);
-                        auto encoded = encode_share(group_a, ShareRole::server, job.ecdhe_public,
-                                                    Bytes(first, first + mlkem768_ct_bytes));
+                        auto encoded = encode_share(job.group, ShareRole::server, job.ecdhe_public,
+                                                    Bytes(first, first + ct_bytes));
                         job.result = ServerResult{std::move(encoded), std::move(combined), std::move(derived)};
                     } catch (...) {}
                     job.ecdhe_secret = SecretBytes();
@@ -302,9 +307,11 @@ struct HybridScheduler::State {
     }
 
     unsigned eligible_prefix() const {
+        const auto group = gpu->group();
+        const auto wire_bytes = spec(group).client_share_bytes;
         unsigned count = 0;
         for (const auto& job : queue) {
-            if (job->group != group_a || job->share.size() != spec(group_a).client_share_bytes ||
+            if (job->group != group || job->share.size() != wire_bytes ||
                 count == model.batches.back().batch) break;
             ++count;
         }
@@ -343,11 +350,7 @@ struct HybridScheduler::State {
 
     bool dispatch(SchedulerTime now) {
         if (!cpu && !cpu_fallback.empty()) {
-            while (!cpu_fallback.empty()) {
-                queue.push_front(std::move(cpu_fallback.back()));
-                cpu_fallback.pop_back();
-            }
-            cpu_submit(std::min<std::size_t>(cfg.cpu_batch, queue.size()));
+            cpu_submit(cpu_fallback);
             return true;
         }
         if (queue.empty()) return false;
@@ -370,7 +373,7 @@ struct HybridScheduler::State {
             }
         }
         if (cpu) return false;
-        cpu_submit(std::min<std::size_t>(cfg.cpu_batch, queue.size()));
+        cpu_submit(queue);
         return true;
     }
 
@@ -379,7 +382,7 @@ struct HybridScheduler::State {
     CostModel model;
     SchedulerOptions cfg;
     SchedulerStats accounting;
-    std::deque<std::unique_ptr<Job>> queue, cpu_fallback;
+    Pending queue, cpu_fallback;
     std::shared_ptr<Flight> cpu;
     std::array<std::shared_ptr<Flight>, 2> flights{};
     RequestId next_id = 0;
@@ -396,7 +399,7 @@ HybridScheduler::~HybridScheduler() {
     for (auto& flight : state_->flights) {
         if (!flight || flight->consumed) continue;
         try {
-            Bytes ct(flight->jobs.size() * mlkem768_ct_bytes);
+            Bytes ct(flight->jobs.size() * spec(state_->gpu->group()).kem_ciphertext_bytes);
             SecretBytes ss(flight->jobs.size() * mlkem768_secret_bytes);
             state_->gpu->wait_batch(*flight->token, ct.data(), ct.size(), ss.data(), ss.size());
         } catch (...) {}

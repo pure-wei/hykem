@@ -1,5 +1,7 @@
 #pragma once
 
+#include "hykem/spec.hpp"
+
 #include <cuda_runtime_api.h>
 
 #include <array>
@@ -10,7 +12,6 @@
 
 namespace hykem {
 
-enum class Group;
 enum class HostMemory { pageable, pinned };
 enum class GpuImplementation {
     cuda_baseline, cupqc_async, cuda_v2_transport, cuda_v2_validate, cuda_v2_hash, cuda_v2_sampling,
@@ -39,7 +40,8 @@ enum class GpuExecution { eager, graph };
 
 inline constexpr std::size_t mlkem768_ek_bytes = 1184;
 inline constexpr std::size_t mlkem768_ct_bytes = 1088;
-inline constexpr std::size_t mlkem768_secret_bytes = 32;
+inline constexpr std::size_t mlkem_secret_bytes = 32;
+inline constexpr std::size_t mlkem768_secret_bytes = mlkem_secret_bytes;
 inline constexpr std::array<const char*, 9> cuda_stage_names{
     "hash", "matrix_xof", "matrix_sample", "noise_xof", "noise_sample_decode",
     "ntt", "multiply", "intt", "encode"
@@ -124,7 +126,7 @@ class GpuBackend {
 public:
     GpuBackend(std::size_t bytes_per_slot, HostMemory memory);
     GpuBackend(GpuImplementation implementation, const std::vector<unsigned>& buckets,
-               bool measure_kernel_stages = false);
+               bool measure_kernel_stages = false, Group group = Group::x25519_mlkem768);
     ~GpuBackend();
     GpuBackend(const GpuBackend&) = delete;
     GpuBackend& operator=(const GpuBackend&) = delete;
@@ -141,6 +143,7 @@ public:
                             unsigned actual_batch, GpuExecution execution);
     GpuBatchTimes wait_batch(GpuRequest request, unsigned char* ct, std::size_t ct_bytes,
                              unsigned char* ss, std::size_t ss_bytes);
+    Group group() const;  // Batch backends only.
 
     // Charge outstanding asynchronous cleanup to round throughput or shutdown.
     void drain_cleanup();

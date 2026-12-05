@@ -59,3 +59,15 @@ Base `3f072e2` plus V3 working tree. Source and configuration SHA-256 `6cf1cdb69
 | OpenSSL Provider + ASYNC | 24 条真正 GPU-backed Group A TLS 连接通过双槽位、证书、exporter 和记录验证。放弃跨 OSSL_LIB_CTX 共享证书私钥对象，引入各库上下文独立加载并通过 20 轮重跑。 | 保留 Provider 路径 |
 
 [V3 完整报告](v3_sm89_report.md)
+
+## 2026-12-05 · HyKEM V4 三组迁移
+
+基线 `bb571ff`。源码与配置 SHA-256 `60fa6205088bdb3b93b4c5ef9054bbe6259b1c63760fa8d6c102e2a27877eb27`。RTX 4070 Ti SUPER / sm_89，驱动 621.01，WSL2，CUDA 12.6.20，四核 `0,2,4,6`。[完整报告](v4_sm89_report.md)
+
+| 对照 | 证据 | 结论 |
+|---|---|---|
+| V3 A → V4 A/B/C 参数集及 Graph | 11/11 CTest。B/C 各 676 个字节级差分，冻结桶及 3/17/65 尾批、ML-KEM 模数拒收、清理和各 100 次新鲜重放均通过。rank 3/4 的寄存器为 38/36/35/40，栈与本地内存均为 0。C 的 NTT Shared 4,608 B，A/B 为 3,584 B。 [门禁](v4_sm89_ctest.log) · [cuobjdump](v4_sm89_cuda_resources.log) | 保留 rank 4 SoA 和 rank 3 原路径 |
+| 冻结闭合批量 | B 首次在 128 同时超过 CPU p50 / 吞吐，1.034× / 1.044×。A 在 B=128 持平附近，C 的 Tx 27.21 ms 支配关键路径。 [闭合](v4_sm89_groups_overlap.csv) · [V3 同机控制](v4_sm89_group_a_v3_control.csv) | 保留拆分执行 |
+| 复用 A 表 → 组内校准 | 同阈值与同到达轨迹。B 在 Burst / 5 ms 从 26.05k 升至 36.50k/s，在 Load-Shift / 2 ms 从 10.45k 升至 18.25k/s。C 的三轮达标档位均回退 CPU。 [开放到达](v4_sm89_groups_open_loop.csv) | 保留按组校准与 CPU 回退 |
+| 原生 TLS → 实际异步 GPU TLS | 三组各 24 条并发回归通过。正式基准吞吐 A 9801 → 3198、B 9927 → 3160、C 1882 → 833 handshakes/s。每握手 CPU 核时下降约 5%、4%、11%。 [完整 TLS](v4_sm89_tls_handshake.csv) | 保留实验路径，当前吞吐基线采用原生 TLS |
+| 迁移与 Profiling | `run_arch_suite.py` 在 sm_89 执行完整闭环，锁定 GPU UUID、真实目标架构和四核。NCU 权限受限，保留各组分段 CUDA Event。 [环境](v4_sm89_env.json) · [C 组 Event](v4_sm89_group_c_ncu_events.csv) | sm_120 待具备目标工具链与硬件时复验 |

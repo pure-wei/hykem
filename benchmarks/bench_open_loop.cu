@@ -9,9 +9,11 @@
 #include <iostream>
 #include <iterator>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 
@@ -20,9 +22,6 @@ namespace {
 using namespace hykem;
 using Clock = SchedulerClock;
 using Us = std::chrono::microseconds;
-constexpr auto group = Group::x25519_mlkem768;
-constexpr std::array policies{SchedulingPolicy::cpu_avx2_mt, SchedulingPolicy::fixed_batch_gpu,
-                              SchedulingPolicy::sla_hybrid};
 constexpr std::array scenario_names{"Steady", "Burst", "Load-Shift"};
 
 struct Config {
@@ -186,15 +185,24 @@ struct Sample {
     bool gpu = false;
 };
 
-void run(CpuWorkers& workers, GpuBackend& gpu, const CostModel& cost, Config const& cfg,
+struct Treatment {
+    SchedulingPolicy policy;
+    const char* name;
+    const CostModel& cost;
+};
+
+void run(CpuWorkers& workers, GpuBackend& gpu, const Treatment& treatment, Config const& cfg,
          const std::vector<Bytes>& keys, const std::vector<Us>& trace,
-         unsigned scenario, unsigned rate, unsigned sla, unsigned round, SchedulingPolicy policy,
-         std::ostream& output, std::ostream* raw) {
+         unsigned scenario, unsigned rate, unsigned sla, unsigned round,
+         std::ostream& output, std::ostream* raw, bool record_group) {
+    const auto group = gpu.group();
+    const auto group_name = spec(group).name;
     auto opts = cfg.scheduler;
-    opts.policy = policy;
+    opts.policy = treatment.policy;
     opts.p99_sla_us = sla;
     std::vector<Sample> samples(trace.size());
-    HybridScheduler scheduler(workers, policy == SchedulingPolicy::cpu_avx2_mt ? nullptr : &gpu, cost, opts);
+    HybridScheduler scheduler(workers, opts.policy == SchedulingPolicy::cpu_avx2_mt ? nullptr : &gpu,
+                              treatment.cost, opts);
     std::size_t next = 0, complete = 0;
     const auto invalid_cpu = workers.background_cpu_ns();
     const auto cpu_start = current_thread_cpu_ns();
@@ -253,11 +261,13 @@ void run(CpuWorkers& workers, GpuBackend& gpu, const CostModel& cost, Config con
         submitted_lag.push_back(us(s.accepted-s.planned));
         if (s.dispatched != Clock::time_point{}) queue_age.push_back(us(s.dispatched-s.planned));
         if (raw) {
-            *raw << scenario_names[scenario] << ',' << policy_name(policy) << ',' << rate << ',' << sla << ','
+            *raw << scenario_names[scenario] << ',' << treatment.name << ',' << rate << ',' << sla << ','
                  << round << ',' << i+1 << ',' << us(s.planned-start) << ',' << us(s.accepted-start) << ','
                  << us(s.accepted-s.planned) << ','
                  << (s.dispatched == Clock::time_point{} ? -1 : us(s.dispatched-start)) << ','
-                 << us(s.completed-start) << ',' << (int)s.status << ',' << s.gpu << '\n';
+                 << us(s.completed-start) << ',' << (int)s.status << ',' << s.gpu;
+            if (record_group) *raw << ',' << group_name;
+            *raw << '\n';
         }
     }
     std::sort(latency.begin(),latency.end());
@@ -273,7 +283,7 @@ void run(CpuWorkers& workers, GpuBackend& gpu, const CostModel& cost, Config con
     const bool stable = late_growth <= cfg.growth_limit && ok_ratio >= cfg.min_success;
     const bool sustainable = stable && p99 <= sla && timeout_ratio <= cfg.max_timeout;
     const auto& s = scheduler.stats();
-    output << cost.arch << ',' << scenario_names[scenario] << ',' << policy_name(policy) << ',' << sla << ','
+    output << treatment.cost.arch << ',' << scenario_names[scenario] << ',' << treatment.name << ',' << sla << ','
            << rate << ',' << round << ',' << trace.size() << ',' << cfg.duration << ',' << us(stop-start)
            << ',' << trace.size()/(cfg.duration/1e6) << ',' << ok << ',' << ok/(us(stop-start)/1e6)
            << ',' << quantile(latency,.5) << ',' << quantile(latency,.95) << ',' << p99
@@ -282,25 +292,60 @@ void run(CpuWorkers& workers, GpuBackend& gpu, const CostModel& cost, Config con
            << ',' << (ok ? double(gpu_ok)/ok : 0) << ',' << s.gpu_batches << ',' << s.peak_in_flight << ',' << s.peak_queue
            << ',' << late_growth << ',' << stable << ',' << sustainable
            << ',' << quantile(submitted_lag,.5) << ',' << quantile(submitted_lag,.99)
-           << ',' << submitted_lag.back() << ',' << (queue_age.empty() ? 0 : quantile(queue_age,.99)) << '\n';
+           << ',' << submitted_lag.back() << ',' << (queue_age.empty() ? 0 : quantile(queue_age,.99));
+    if (record_group) output << ',' << group_name;
+    output << '\n';
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
     try {
-        std::string config = HYKEM_OPEN_CONFIG, model_path = HYKEM_COST_MODEL, output_path, trace_path;
+        if (argc == 2 && std::string_view(argv[1]) == "--help") {
+            std::cout << "Options: --config FILE --model FILE --reuse-model FILE --output CSV --trace CSV\n"
+                         "         --group X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024\n";
+            return 0;
+        }
+        std::string config = HYKEM_OPEN_CONFIG, output_path, trace_path;
+        std::optional<std::string> model_path, reuse_path;
+        std::optional<Group> selected_group;
         for (int i=1; i<argc; ++i) {
             const std::string arg = argv[i];
             if (++i == argc) throw std::invalid_argument("missing argument for " + arg);
             if (arg=="--config") config=argv[i];
             else if (arg=="--model") model_path=argv[i];
+            else if (arg=="--reuse-model") reuse_path=argv[i];
+            else if (arg=="--group") selected_group=parse_group(argv[i]);
             else if (arg=="--output") output_path=argv[i];
             else if (arg=="--trace") trace_path=argv[i];
             else throw std::invalid_argument("unknown option " + arg);
         }
-        auto cfg = load_config(config);
-        const auto model = CostModel::load(model_path);
+        if (reuse_path && !model_path) throw std::invalid_argument("--reuse-model requires --model");
+        const auto group = selected_group.value_or(Group::x25519_mlkem768);
+        // Preserve the historical CSV schema when using the original options.
+        const bool record_group = selected_group.has_value() || reuse_path.has_value();
+        const auto cfg = load_config(config);
+        const auto model = CostModel::load(model_path.value_or(HYKEM_COST_MODEL));
+        const auto buckets = model.buckets();
+        std::optional<CostModel> reuse_model;
+        if (reuse_path) {
+            reuse_model = CostModel::load(*reuse_path);
+            if (reuse_model->arch != model.arch || reuse_model->buckets() != buckets) {
+                throw std::invalid_argument("--model and --reuse-model must have the same architecture and buckets");
+            }
+        }
+        const auto cpu = SchedulingPolicy::cpu_avx2_mt;
+        const auto fixed = SchedulingPolicy::fixed_batch_gpu;
+        const auto sla_hybrid = SchedulingPolicy::sla_hybrid;
+        const auto treatments = reuse_model ? std::array{
+            Treatment{cpu, policy_name(cpu), model},
+            Treatment{sla_hybrid, "sla_hybrid_reuse_a", *reuse_model},
+            Treatment{sla_hybrid, "sla_hybrid_calibrated", model},
+        } : std::array{
+            Treatment{cpu, policy_name(cpu), model},
+            Treatment{fixed, policy_name(fixed), model},
+            Treatment{sla_hybrid, policy_name(sla_hybrid), model},
+        };
         const auto cpus = cpu_affinity();
         std::ostringstream affinity;
         for (const auto c : cpus) affinity << (affinity.tellp() ? "," : "") << c;
@@ -308,11 +353,13 @@ int main(int argc, char** argv) {
             throw std::invalid_argument("run with taskset -c " + cfg.affinity);
         }
 #ifndef OQS_ENABLE_KEM_ml_kem_768_x86_64
-        throw std::runtime_error("liboqs AVX2 implementation unavailable");
-#else
+        if (group != Group::p384_mlkem1024) throw std::runtime_error("liboqs ML-KEM-768 AVX2 implementation unavailable");
+#endif
+#ifndef OQS_ENABLE_KEM_ml_kem_1024_x86_64
+        if (group == Group::p384_mlkem1024) throw std::runtime_error("liboqs ML-KEM-1024 AVX2 implementation unavailable");
+#endif
         if (!OQS_CPU_has_extension(OQS_CPU_EXT_AVX2) || !OQS_CPU_has_extension(OQS_CPU_EXT_BMI2) ||
             !OQS_CPU_has_extension(OQS_CPU_EXT_POPCNT)) throw std::runtime_error("expected liboqs AVX2 dispatch");
-#endif
         int device = 0;
         cudaDeviceProp property{};
         if (cudaGetDevice(&device)!=cudaSuccess || cudaGetDeviceProperties(&property,device)!=cudaSuccess) {
@@ -324,7 +371,7 @@ int main(int argc, char** argv) {
         std::vector<Bytes> keys;
         keys.reserve(cfg.key_pool);
         for (unsigned i=0; i<cfg.key_pool; ++i) keys.push_back(generate_client(group,Backend::liboqs).share);
-        GpuBackend gpu(GpuImplementation::cuda_v2, model.buckets());
+        GpuBackend gpu(GpuImplementation::cuda_v2, buckets, false, group);
         CpuWorkers workers(cpus);
         std::ofstream file, trace_file;
         if (!output_path.empty()) file.open(output_path);
@@ -336,18 +383,24 @@ int main(int argc, char** argv) {
         output << "arch,scenario,policy,sla_us,target_rate,round,arrivals,arrival_window_us,total_wall_us,offered_rate,"
                   "successes,goodput,p50_us,p95_us,p99_us,timeout_ratio,overload_ratio,failed,cpu_core_us_per_request,"
                   "gpu_offload_ratio,gpu_success_ratio,gpu_batches,peak_gpu_in_flight,peak_queue,late_backlog_growth,"
-                  "stable,sustainable,submit_lag_p50_us,submit_lag_p99_us,submit_lag_max_us,queue_p99_us\n";
-        if (trace_file.is_open()) trace_file << "scenario,policy,target_rate,sla_us,round,sequence,planned_us,"
-                                               "accepted_us,submit_lag_us,dispatched_us,completed_us,status,gpu\n";
+                  "stable,sustainable,submit_lag_p50_us,submit_lag_p99_us,submit_lag_max_us,queue_p99_us";
+        if (record_group) output << ",group";
+        output << '\n';
+        if (trace_file.is_open()) {
+            trace_file << "scenario,policy,target_rate,sla_us,round,sequence,planned_us,"
+                          "accepted_us,submit_lag_us,dispatched_us,completed_us,status,gpu";
+            if (record_group) trace_file << ",group";
+            trace_file << '\n';
+        }
         for (unsigned scenario=0; scenario<scenario_names.size(); ++scenario) {
             for (const auto rate : cfg.rates) {
                 for (unsigned round=1; round<=cfg.rounds; ++round) {
                     const auto trace=arrival_trace(scenario,rate,round,cfg);
                     for (const auto sla : cfg.slas) {
-                        for (unsigned i=0; i<policies.size(); ++i) {
-                            const auto p=policies[(i+round-1)%policies.size()];
-                            run(workers,gpu,model,cfg,keys,trace,scenario,rate,sla,round,p,output,
-                                trace_file.is_open() ? &trace_file : nullptr);
+                        for (unsigned i=0; i<treatments.size(); ++i) {
+                            const auto& treatment = treatments[(i+round-1)%treatments.size()];
+                            run(workers,gpu,treatment,cfg,keys,trace,scenario,rate,sla,round,output,
+                                trace_file.is_open() ? &trace_file : nullptr,record_group);
                         }
                     }
                 }

@@ -7,6 +7,7 @@
 #include <openssl/err.h>
 #include <openssl/tls1.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <filesystem>
@@ -185,6 +186,58 @@ void exchange(SSL* from, SSL* to, std::string_view message) {
             "received TLS application data differs from the sent message");
 }
 
+using Clock = std::chrono::steady_clock;
+
+struct PhaseTiming {
+    Clock::time_point client_hello{}, server_hello{};
+    Clock::duration cert_verify{};
+    bool verified = false;
+};
+
+int phase_index() {
+    static const int index = SSL_get_ex_new_index(0, nullptr, nullptr, nullptr, nullptr);
+    return index;
+}
+
+int verify_certificate(X509_STORE_CTX* store, void*) {
+    auto* ssl = static_cast<SSL*>(X509_STORE_CTX_get_ex_data(store, SSL_get_ex_data_X509_STORE_CTX_idx()));
+    const auto index = phase_index();
+    auto* phases = ssl && index >= 0 ? static_cast<PhaseTiming*>(SSL_get_ex_data(ssl, index)) : nullptr;
+    if (!phases) return X509_verify_cert(store);
+    const auto start = Clock::now();
+    const int result = X509_verify_cert(store);
+    phases->cert_verify += Clock::now() - start;
+    phases->verified = true;
+    return result;
+}
+
+void record_hello(int write, int, int content_type, const void* data,
+                  std::size_t bytes, SSL*, void* arg) {
+    if (!write || content_type != SSL3_RT_HANDSHAKE || bytes == 0) return;
+    const auto type = *static_cast<const unsigned char*>(data);
+    auto& phases = *static_cast<PhaseTiming*>(arg);
+    // Each context offers exactly one group, with the matching client key share.
+    // The interval includes normal server-side key encapsulation and ASYNC waits.
+    if (type == SSL3_MT_CLIENT_HELLO && phases.client_hello == Clock::time_point{}) {
+        phases.client_hello = Clock::now();
+    } else if (type == SSL3_MT_SERVER_HELLO && phases.server_hello == Clock::time_point{}) {
+        phases.server_hello = Clock::now();
+    }
+}
+
+void measure_phases(SSL* client, SSL* server, PhaseTiming& phases) {
+    const auto index = phase_index();
+    require(index >= 0 && SSL_set_ex_data(client, index, &phases) == 1, "attach TLS phase timings");
+    for (auto* ssl : {client, server}) {
+        SSL_set_msg_callback(ssl, record_hello);
+        SSL_set_msg_callback_arg(ssl, &phases);
+    }
+}
+
+double microseconds(Clock::duration value) {
+    return std::chrono::duration<double, std::micro>(value).count();
+}
+
 }  // namespace
 
 TlsHandshakeError::TlsHandshakeError(const std::string& message, int ssl_reason, long verify_result)
@@ -203,6 +256,7 @@ TlsBioContexts::TlsBioContexts(std::string group, const std::string& cert_direct
     set_up_context(client_.get(), group_);
     set_up_context(server_.get(), group_);
     SSL_CTX_set_verify(client_.get(), SSL_VERIFY_PEER, nullptr);
+    SSL_CTX_set_cert_verify_callback(client_.get(), verify_certificate, nullptr);
     require(X509_VERIFY_PARAM_set1_host(SSL_CTX_get0_param(client_.get()), server_name_.data(),
                                         server_name_.size()) == 1,
             "set TLS certificate hostname");
@@ -262,10 +316,10 @@ void TlsBioContexts::check_application_data() const {
 
 TlsConcurrentStats TlsBioContexts::handshake_concurrent(
     std::size_t connections, std::chrono::microseconds timeout, std::chrono::microseconds poll_interval,
-    TlsKemSubmit submit, std::function<bool()> progress) const {
+    TlsKemSubmit submit, std::function<bool()> progress, std::size_t max_in_flight, bool sample_phases) const {
     if (connections == 0 || timeout.count() <= 0 || poll_interval.count() <= 0 ||
-        (submit && (!progress || group_ != "X25519MLKEM768" || !ASYNC_is_capable()))) {
-        throw std::invalid_argument("invalid concurrent TLS or Group A provider configuration");
+        (submit && (!progress || !ASYNC_is_capable()))) {
+        throw std::invalid_argument("invalid concurrent TLS or async provider configuration");
     }
     using LibCtx = std::unique_ptr<OSSL_LIB_CTX, decltype(&OSSL_LIB_CTX_free)>;
     using Provider = std::unique_ptr<OSSL_PROVIDER, decltype(&OSSL_PROVIDER_unload)>;
@@ -274,6 +328,7 @@ TlsConcurrentStats TlsBioContexts::handshake_concurrent(
     Context async_server(nullptr, SSL_CTX_free);
     tls_detail::AsyncProvider* provider = nullptr;
     if (submit) {
+        parse_group(group_);
         library.reset(OSSL_LIB_CTX_new());
         require(library != nullptr, "allocate isolated TLS server library context");
         require(OSSL_PROVIDER_add_builtin(library.get(),tls_detail::provider_name,tls_detail::provider_init)==1,
@@ -293,44 +348,64 @@ TlsConcurrentStats TlsBioContexts::handshake_concurrent(
     }
 
     struct ConnectionPair {
+        PhaseTiming phases;
         Session session;
         bool complete = false;
         bool paused = false;
     };
     std::vector<ConnectionPair> sessions;
-    sessions.reserve(connections);
+    const auto window = max_in_flight == 0 ? connections : std::min(connections, max_in_flight);
+    sessions.reserve(window);
     auto* ctx = async_server ? async_server.get() : server_.get();
-    for (std::size_t i=0; i<connections; ++i) sessions.push_back({create_session(ctx)});
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    const auto deadline = Clock::now() + timeout;
     TlsConcurrentStats stats;
+    if (sample_phases) stats.samples.reserve(connections);
     try {
         while (stats.completed < connections) {
-            if (std::chrono::steady_clock::now() >= deadline) throw std::runtime_error("concurrent TLS deadline expired");
-            bool advanced = false;
-            for (auto& item : sessions) {
-                if (item.complete) continue;
-                SSL* client = item.session.client.get();
-                SSL* server = item.session.server.get();
-                const auto client_done = advance_handshake(client,"client");
-                advanced |= relay(client,server);
-                const auto server_done = advance_handshake(server,"server",&item.paused);
-                stats.async_pauses += item.paused;
-                advanced |= relay(server,client);
-                if (client_done && server_done) {
-                    verify_session(client,group_);
-                    verify_session(server,group_);
-                    require(SSL_get0_peer_certificate(client) && SSL_get_verify_result(client)==X509_V_OK,
-                            "async client did not verify server certificate");
-                    verify_exporters(client,server);
-                    exchange(client,server,"hykem async client message");
-                    exchange(server,client,"hykem async server reply");
-                    item.complete = true;
-                    ++stats.completed;
-                    advanced = true;
-                }
+            const auto admitted = Clock::now();
+            const auto count = std::min(window, connections - stats.completed);
+            const auto window_end = stats.completed + count;
+            for (std::size_t i = 0; i < count; ++i) {
+                auto& item = sessions.emplace_back(ConnectionPair{{}, create_session(ctx)});
+                if (sample_phases) measure_phases(item.session.client.get(), item.session.server.get(), item.phases);
             }
-            if (progress) advanced |= progress();
-            if (!advanced) std::this_thread::sleep_for(poll_interval);
+            while (stats.completed < window_end) {
+                if (Clock::now() >= deadline) throw std::runtime_error("concurrent TLS deadline expired");
+                bool advanced = false;
+                for (auto& item : sessions) {
+                    if (item.complete) continue;
+                    SSL* client = item.session.client.get();
+                    SSL* server = item.session.server.get();
+                    const auto client_done = advance_handshake(client,"client");
+                    advanced |= relay(client,server);
+                    const auto server_done = advance_handshake(server,"server",&item.paused);
+                    stats.async_pauses += item.paused;
+                    advanced |= relay(server,client);
+                    if (client_done && server_done) {
+                        verify_session(client,group_);
+                        verify_session(server,group_);
+                        require(SSL_get0_peer_certificate(client) && SSL_get_verify_result(client)==X509_V_OK,
+                                "client did not verify server certificate");
+                        verify_exporters(client,server);
+                        exchange(client,server,"hykem client message");
+                        exchange(server,client,"hykem server reply");
+                        if (sample_phases) {
+                            const auto now = Clock::now();
+                            const auto& phase = item.phases;
+                            require(phase.verified && phase.client_hello != Clock::time_point{} &&
+                                    phase.server_hello >= phase.client_hello, "missing TLS phase timing events");
+                            stats.samples.push_back({microseconds(now - admitted), microseconds(phase.cert_verify),
+                                                     microseconds(phase.server_hello - phase.client_hello)});
+                        }
+                        item.complete = true;
+                        ++stats.completed;
+                        advanced = true;
+                    }
+                }
+                if (progress) advanced |= progress();
+                if (!advanced) std::this_thread::sleep_for(poll_interval);
+            }
+            sessions.clear();
         }
     } catch (...) {
         // Resume parked provider frames so their temporary secrets and

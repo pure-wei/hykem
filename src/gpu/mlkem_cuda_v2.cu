@@ -74,15 +74,17 @@ struct KeccakWarp {
 
 enum class WorkspaceLayout { aos, soa, aosoa };
 constexpr unsigned tile_items = 8;
-constexpr unsigned polynomial_fields = k * k + k + noise_count;
+static_assert(Parameters<3>::ek_bytes == mlkem768_ek_bytes && Parameters<3>::ct_bytes == mlkem768_ct_bytes);
+static_assert(Parameters<4>::ek_bytes == mlkem1024_ek_bytes && Parameters<4>::ct_bytes == mlkem1024_ct_bytes);
 using Polynomial = Coefficient[n];
 
 constexpr unsigned stored_items(WorkspaceLayout layout, unsigned capacity) {
     return layout == WorkspaceLayout::aosoa ? (capacity + tile_items - 1) / tile_items * tile_items : capacity;
 }
 
-template<WorkspaceLayout layout>
+template<WorkspaceLayout layout, unsigned rank>
 struct Workspace {
+    static_assert(layout != WorkspaceLayout::aos || rank == mlkem768::k);
     void* base;
     unsigned capacity;
     unsigned item;
@@ -91,7 +93,7 @@ struct Workspace {
         if constexpr (layout == WorkspaceLayout::aos) return static_cast<Work*>(base)[item].rho_prf;
         const unsigned count = layout == WorkspaceLayout::aosoa
             ? (capacity + tile_items - 1) / tile_items * tile_items : capacity;
-        return static_cast<unsigned char*>(base) + polynomial_fields * count * sizeof(Polynomial) + item * 32;
+        return static_cast<unsigned char*>(base) + Parameters<rank>::polynomial_fields * count * sizeof(Polynomial) + item * 32;
     }
 
     __device__ Coefficient* matrix(unsigned poly) const {
@@ -101,12 +103,12 @@ struct Workspace {
 
     __device__ Coefficient* key(unsigned poly) const {
         if constexpr (layout == WorkspaceLayout::aos) return static_cast<Work*>(base)[item].public_ntt[poly];
-        return field_ptr(k * k + poly);
+        return field_ptr(rank * rank + poly);
     }
 
     __device__ Coefficient* noise(unsigned poly) const {
         if constexpr (layout == WorkspaceLayout::aos) return static_cast<Work*>(base)[item].noise[poly];
-        return field_ptr(k * k + k + poly);
+        return field_ptr(rank * rank + rank + poly);
     }
 
 private:
@@ -115,12 +117,12 @@ private:
         if constexpr (layout == WorkspaceLayout::soa) {
             return polys[field_index * capacity + item];
         } else {
-            return polys[(item / tile_items * polynomial_fields + field_index) * tile_items + item % tile_items];
+            return polys[(item / tile_items * Parameters<rank>::polynomial_fields + field_index) * tile_items + item % tile_items];
         }
     }
 };
 
-template<WorkspaceLayout layout>
+template<WorkspaceLayout layout, unsigned rank>
 __global__ void mlkem_warp_hash(KernelArgs args) {
     const unsigned item = blockIdx.x;
     if (item >= *args.actual) return;
@@ -128,13 +130,13 @@ __global__ void mlkem_warp_hash(KernelArgs args) {
     const auto* key = args.key(item);
     constexpr unsigned rate = 136;
     Lane state = 0;
-    for (unsigned offset = 0; offset < mlkem768_ek_bytes / rate * rate; offset += rate) {
+    for (unsigned offset = 0; offset < Parameters<rank>::ek_bytes / rate * rate; offset += rate) {
         if (warp.lane < rate / 8) state ^= load_word(key + offset + warp.lane * 8);
         state = warp.permute(state);
     }
-    constexpr unsigned last = mlkem768_ek_bytes % rate;
+    constexpr unsigned last = Parameters<rank>::ek_bytes % rate;
     static_assert(last % 8 == 0);
-    if (warp.lane < last / 8) state ^= load_word(key + mlkem768_ek_bytes - last + warp.lane * 8);
+    if (warp.lane < last / 8) state ^= load_word(key + Parameters<rank>::ek_bytes - last + warp.lane * 8);
     if (warp.lane == last / 8) state ^= 0x06;
     if (warp.lane == rate / 8 - 1) state ^= Lane{1} << 63;
     state = warp.permute(state);
@@ -146,7 +148,7 @@ __global__ void mlkem_warp_hash(KernelArgs args) {
     else if (warp.lane < 8) state = hash;
     else if (warp.lane == 8) state = (Lane{1} << 63) | 0x06;
     state = warp.permute(state);
-    const Workspace<layout> work{args.workspace, args.capacity, item};
+    const Workspace<layout, rank> work{args.workspace, args.capacity, item};
     if (warp.lane < 4) store_word(args.secret(item) + warp.lane * 8, state);
     else if (warp.lane < 8) store_word(work.seed() + (warp.lane - 4) * 8, state);
 }
@@ -162,17 +164,17 @@ __device__ unsigned triplet(Lane state, unsigned offset) {
     return static_cast<unsigned>(word) & 0xffffff;
 }
 
-template<WorkspaceLayout layout>
+template<WorkspaceLayout layout, unsigned rank>
 __global__ void mlkem_matrix_gen_fused(KernelArgs args) {
     const unsigned item = blockIdx.x, poly = threadIdx.x / warp_threads;
     if (item >= *args.actual) return;
     const KeccakWarp warp;
     Lane state = 0;
-    if (warp.lane < 4) state = load_word(args.key(item) + mlkem768_ek_bytes - 32 + warp.lane * 8);
-    else if (warp.lane == 4) state = poly % k | (poly / k << 8) | 0x1f0000;
+    if (warp.lane < 4) state = load_word(args.key(item) + Parameters<rank>::ek_bytes - 32 + warp.lane * 8);
+    else if (warp.lane == 4) state = poly % rank | (poly / rank << 8) | 0x1f0000;
     else if (warp.lane == matrix_rate / 8 - 1) state = Lane{1} << 63;
 
-    const Workspace<layout> work{args.workspace, args.capacity, item};
+    const Workspace<layout, rank> work{args.workspace, args.capacity, item};
     auto* output = work.matrix(poly);
     const unsigned prior_lanes = (1u << warp.lane) - 1;
     unsigned used = 0;
@@ -185,22 +187,23 @@ __global__ void mlkem_matrix_gen_fused(KernelArgs args) {
             const unsigned a = bits & 4095u, b = bits >> 12;
             const auto first = __ballot_sync(warp_mask, valid && a < q);
             const auto second = __ballot_sync(warp_mask, valid && b < q);
-            const unsigned rank = used + __popc(first & prior_lanes) + __popc(second & prior_lanes);
+            const unsigned coefficient = used + __popc(first & prior_lanes) + __popc(second & prior_lanes);
             // FIPS 203 rejection branches and writes depend solely on rho.
-            if (valid && a < q && rank < n) output[rank] = a;
-            const unsigned next = rank + (a < q);
+            if (valid && a < q && coefficient < n) output[coefficient] = a;
+            const unsigned next = coefficient + (a < q);
             if (valid && b < q && next < n) output[next] = b;
             used += __popc(first) + __popc(second);
         }
     }
 }
 
-template<WorkspaceLayout layout>
+template<WorkspaceLayout layout, unsigned rank>
 __global__ void mlkem_noise_decode_fused(KernelArgs args) {
+    static_assert(Parameters<rank>::eta1 == 2 && Parameters<rank>::eta2 == 2);
     const unsigned item = blockIdx.x, poly = threadIdx.x / warp_threads;
     if (item >= *args.actual) return;
-    const Workspace<layout> work{args.workspace, args.capacity, item};
-    if (poly < noise_count) {
+    const Workspace<layout, rank> work{args.workspace, args.capacity, item};
+    if (poly < Parameters<rank>::noise_polys) {
         const KeccakWarp warp;
         Lane state = 0;
         if (warp.lane < 4) state = load_word(work.seed() + warp.lane * 8);
@@ -217,7 +220,7 @@ __global__ void mlkem_noise_decode_fused(KernelArgs args) {
         }
     } else {
         const unsigned lane = threadIdx.x % warp_threads;
-        const unsigned index = poly - noise_count;
+        const unsigned index = poly - Parameters<rank>::noise_polys;
         auto* output = work.key(index);
         const auto* packed = args.key(item) + index * n * 3 / 2;
         for (unsigned pair = lane; pair < n / 2; pair += warp_threads) {
@@ -228,15 +231,36 @@ __global__ void mlkem_noise_decode_fused(KernelArgs args) {
     }
 }
 
-template<WorkspaceLayout layout>
+// FIPS 203 ByteEncode for eight 11-bit or 5-bit coefficients. Each half
+// ends at a nibble boundary and only one thread writes the resulting bytes.
+template<unsigned bits, typename CoefficientAt>
+__device__ void pack_eight(unsigned char* output, CoefficientAt at) {
+    static_assert(bits == 11 || bits == 5);
+    Lane low = 0, high = 0;
+    #pragma unroll
+    for (unsigned step = 0; step < 4; ++step) {
+        low |= static_cast<Lane>(compress<bits>(at(step))) << (bits * step);
+        high |= static_cast<Lane>(compress<bits>(at(step + 4))) << (bits * step);
+    }
+    constexpr unsigned middle = bits / 2;
+    #pragma unroll
+    for (unsigned byte = 0; byte < middle; ++byte) {
+        output[byte] = static_cast<unsigned char>(low >> (8 * byte));
+        output[middle + 1 + byte] = static_cast<unsigned char>(high >> (4 + 8 * byte));
+    }
+    output[middle] = static_cast<unsigned char>((low >> (8 * middle)) | (high << 4));
+}
+
+template<WorkspaceLayout layout, unsigned rank>
 __global__ void mlkem_ntt_fused(KernelArgs args) {
     const unsigned item = blockIdx.x, pair = threadIdx.x;
     if (item >= *args.actual) return;
-    const Workspace<layout> work{args.workspace, args.capacity, item};
-    __shared__ Coefficient r[k][n];
+    const Workspace<layout, rank> work{args.workspace, args.capacity, item};
+    constexpr unsigned cipher_polys = Parameters<rank>::cipher_polys;
+    __shared__ Coefficient r[rank][n];
     __shared__ Coefficient u[cipher_polys][n];
 
-    for (unsigned poly = 0; poly < k; ++poly) {
+    for (unsigned poly = 0; poly < rank; ++poly) {
         const auto* sampled = work.noise(poly);
         r[poly][pair] = sampled[pair];
         r[poly][pair + n / 2] = sampled[pair + n / 2];
@@ -245,7 +269,7 @@ __global__ void mlkem_ntt_fused(KernelArgs args) {
     for (unsigned len = n / 2; len >= 2; len /= 2) {
         const unsigned group = pair / len, index = 2 * len * group + pair % len;
         const unsigned zeta = zetas[n / (2 * len) + group];
-        for (unsigned poly = 0; poly < k; ++poly) {
+        for (unsigned poly = 0; poly < rank; ++poly) {
             const unsigned a = r[poly][index], b = field(zeta * r[poly][index + len]);
             r[poly][index] = field(a + b);
             r[poly][index + len] = field(a + q - b);
@@ -256,8 +280,8 @@ __global__ void mlkem_ntt_fused(KernelArgs args) {
     const unsigned gamma = pair % 2 == 0 ? zetas[64 + pair / 2] : q - zetas[64 + pair / 2];
     for (unsigned out = 0; out < cipher_polys; ++out) {
         unsigned x = 0, y = 0;
-        for (unsigned row = 0; row < k; ++row) {
-            const auto* a = out == k ? work.key(row) : work.matrix(row * k + out);
+        for (unsigned row = 0; row < rank; ++row) {
+            const auto* a = out == rank ? work.key(row) : work.matrix(row * rank + out);
             const unsigned a0 = a[2 * pair], a1 = a[2 * pair + 1];
             const unsigned b0 = r[row][2 * pair], b1 = r[row][2 * pair + 1];
             x += a0 * b0 + field(a1 * b1) * gamma;
@@ -280,30 +304,52 @@ __global__ void mlkem_ntt_fused(KernelArgs args) {
     }
 
     auto* ct = args.ciphertext(item);
-    if (pair < n / 4) {
-        for (unsigned poly = 0; poly < k; ++poly) {
-            const auto* error = work.noise(k + poly);
-            Lane packed = 0;
-            for (unsigned step = 0; step < 4; ++step) {
-                const unsigned index = pair * 4 + step;
-                const unsigned coefficient = field(field(u[poly][index] * 3303u) + error[index]);
-                packed |= static_cast<Lane>(compress<10>(coefficient)) << (10 * step);
+    const auto* coins = args.random(item);
+    const auto* e2 = work.noise(2 * rank);
+    constexpr unsigned du = Parameters<rank>::du, dv = Parameters<rank>::dv;
+    constexpr unsigned poly_bytes = n * du / 8;
+    if constexpr (rank == 4) {
+        if (pair < n / 8) {
+            const unsigned first = 8 * pair;
+            for (unsigned poly = 0; poly < rank; ++poly) {
+                const auto* error = work.noise(rank + poly);
+                const auto* product = u[poly];
+                pack_eight<du>(ct + poly_bytes * poly + du * pair, [&](unsigned step) {
+                    const unsigned index = first + step;
+                    return field(field(product[index] * 3303u) + error[index]);
+                });
             }
-            for (unsigned byte = 0; byte < 5; ++byte) {
-                ct[320 * poly + 5 * pair + byte] = static_cast<unsigned char>(packed >> (8 * byte));
+            const unsigned message = coins[pair];
+            const auto* product = u[rank];
+            pack_eight<dv>(ct + poly_bytes * rank + dv * pair, [&](unsigned step) {
+                const unsigned index = first + step;
+                return field(field(product[index] * 3303u) + e2[index] + ((message >> step) & 1u) * 1665u);
+            });
+        }
+    } else {
+        if (pair < n / 4) {
+            for (unsigned poly = 0; poly < rank; ++poly) {
+                const auto* error = work.noise(rank + poly);
+                Lane packed = 0;
+                for (unsigned step = 0; step < 4; ++step) {
+                    const unsigned index = pair * 4 + step;
+                    const unsigned coefficient = field(field(u[poly][index] * 3303u) + error[index]);
+                    packed |= static_cast<Lane>(compress<du>(coefficient)) << (du * step);
+                }
+                for (unsigned byte = 0; byte < 5; ++byte) {
+                    ct[poly_bytes * poly + 5 * pair + byte] = static_cast<unsigned char>(packed >> (8 * byte));
+                }
             }
         }
+        const unsigned index = 2 * pair;
+        const unsigned bits = coins[index / 8] >> (index % 8);
+        const unsigned a = field(field(u[rank][index] * 3303u) + e2[index] + (bits & 1u) * 1665u);
+        const unsigned b = field(field(u[rank][index + 1] * 3303u) + e2[index + 1] + ((bits >> 1u) & 1u) * 1665u);
+        ct[poly_bytes * rank + pair] = compress<dv>(a) | (compress<dv>(b) << dv);
     }
-    const auto* coins = args.random(item);
-    const auto* e2 = work.noise(2 * k);
-    const unsigned index = 2 * pair;
-    const unsigned bits = coins[index / 8] >> (index % 8);
-    const unsigned a = field(field(u[k][index] * 3303u) + e2[index] + (bits & 1u) * 1665u);
-    const unsigned b = field(field(u[k][index + 1] * 3303u) + e2[index + 1] + ((bits >> 1u) & 1u) * 1665u);
-    ct[320 * k + pair] = compress<4>(a) | (compress<4>(b) << 4);
     __syncthreads();
 
-    for (unsigned poly = 0; poly < k; ++poly) {
+    for (unsigned poly = 0; poly < rank; ++poly) {
         auto* values = static_cast<volatile Coefficient*>(r[poly]);
         values[pair] = values[pair + n / 2] = 0;
     }
@@ -313,7 +359,7 @@ __global__ void mlkem_ntt_fused(KernelArgs args) {
     }
 }
 
-template<WorkspaceLayout layout>
+template<WorkspaceLayout layout, unsigned rank>
 void launch(KernelArgs args, unsigned grid, cudaStream_t stream, const cudaEvent_t* events,
             unsigned flags, GpuImplementation impl) {
     const auto record = [&](unsigned stage, const char* name) {
@@ -321,22 +367,26 @@ void launch(KernelArgs args, unsigned grid, cudaStream_t stream, const cudaEvent
         if (events != nullptr) require_cuda(cudaEventRecordWithFlags(events[stage], stream, flags),
                                             "record V2 kernel stage");
     };
-    mlkem_warp_hash<layout><<<grid, warp_threads, 0, stream>>>(args);
+    mlkem_warp_hash<layout, rank><<<grid, warp_threads, 0, stream>>>(args);
     record(0, "launch warp ML-KEM digest");
-    if (impl == GpuImplementation::cuda_v2_hash) {
-        launch_cuda_after_hash(args, grid, stream, events, flags);
-        return;
+    if constexpr (rank == mlkem768::k) {
+        if (impl == GpuImplementation::cuda_v2_hash) {
+            launch_cuda_after_hash(args, grid, stream, events, flags);
+            return;
+        }
     }
-    mlkem_matrix_gen_fused<layout><<<grid, k * k * warp_threads, 0, stream>>>(args);
+    mlkem_matrix_gen_fused<layout, rank><<<grid, rank * rank * warp_threads, 0, stream>>>(args);
     record(1, "launch fused ML-KEM matrix generation");
-    mlkem_noise_decode_fused<layout><<<grid, (noise_count + k) * warp_threads, 0, stream>>>(args);
+    mlkem_noise_decode_fused<layout, rank><<<grid, (Parameters<rank>::noise_polys + rank) * warp_threads, 0, stream>>>(args);
     record(2, "launch fused ML-KEM noise and decode");
-    if (impl == GpuImplementation::cuda_v2_sampling) {
-        launch_cuda_ntt_pipeline(args, grid, stream, events ? events + 3 : nullptr, flags);
-    } else {
-        mlkem_ntt_fused<layout><<<grid, n / 2, 0, stream>>>(args);
-        record(3, "launch fused ML-KEM NTT and encoding");
+    if constexpr (rank == mlkem768::k) {
+        if (impl == GpuImplementation::cuda_v2_sampling) {
+            launch_cuda_ntt_pipeline(args, grid, stream, events ? events + 3 : nullptr, flags);
+            return;
+        }
     }
+    mlkem_ntt_fused<layout, rank><<<grid, n / 2, 0, stream>>>(args);
+    record(3, "launch fused ML-KEM NTT and encoding");
 }
 
 WorkspaceLayout layout_for(GpuImplementation impl) {
@@ -347,23 +397,31 @@ WorkspaceLayout layout_for(GpuImplementation impl) {
 
 }  // namespace
 
-std::size_t cuda_v2_workspace_bytes(GpuImplementation impl, unsigned capacity) {
+std::size_t cuda_v2_workspace_bytes(GpuImplementation impl, Group group, unsigned capacity) {
+    if (group == Group::p384_mlkem1024) {
+        return static_cast<std::size_t>(capacity) * (Parameters<4>::polynomial_fields * sizeof(Polynomial) + 32);
+    }
     const auto layout = layout_for(impl);
     if (layout == WorkspaceLayout::aos) return static_cast<std::size_t>(capacity) * sizeof(Work);
-    return static_cast<std::size_t>(stored_items(layout, capacity)) * (polynomial_fields * sizeof(Polynomial) + 32);
+    return static_cast<std::size_t>(stored_items(layout, capacity)) *
+           (Parameters<mlkem768::k>::polynomial_fields * sizeof(Polynomial) + 32);
 }
 
-void launch_cuda_v2(GpuImplementation impl, KernelArgs args, unsigned grid, cudaStream_t stream,
+void launch_cuda_v2(GpuImplementation impl, Group group, KernelArgs args, unsigned grid, cudaStream_t stream,
                     const cudaEvent_t* phase_events, unsigned event_flags) {
+    if (group == Group::p384_mlkem1024) {
+        launch<WorkspaceLayout::soa, 4>(args, grid, stream, phase_events, event_flags, impl);
+        return;
+    }
     switch (layout_for(impl)) {
         case WorkspaceLayout::aos:
-            launch<WorkspaceLayout::aos>(args, grid, stream, phase_events, event_flags, impl);
+            launch<WorkspaceLayout::aos, mlkem768::k>(args, grid, stream, phase_events, event_flags, impl);
             break;
         case WorkspaceLayout::soa:
-            launch<WorkspaceLayout::soa>(args, grid, stream, phase_events, event_flags, impl);
+            launch<WorkspaceLayout::soa, mlkem768::k>(args, grid, stream, phase_events, event_flags, impl);
             break;
         case WorkspaceLayout::aosoa:
-            launch<WorkspaceLayout::aosoa>(args, grid, stream, phase_events, event_flags, impl);
+            launch<WorkspaceLayout::aosoa, mlkem768::k>(args, grid, stream, phase_events, event_flags, impl);
             break;
     }
 }

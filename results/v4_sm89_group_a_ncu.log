@@ -1,0 +1,59 @@
+$ /usr/local/cuda-12.6/bin/ncu --profile-from-start off --kernel-name 'regex:mlkem_|encapsulate_kernel' --page details --csv --metrics sm__throughput.avg.pct_of_peak_sustained_elapsed,gpu__dram_throughput.avg.pct_of_peak_sustained_elapsed,lts__t_sector_hit_rate.pct,launch__registers_per_thread,sm__warps_active.avg.pct_of_peak_sustained_active,l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum,l1tex__t_requests_pipe_lsu_mem_global_op_ld.sum,smsp__average_warps_issue_stalled_barrier_per_issue_active.ratio,smsp__average_warps_issue_stalled_branch_resolving_per_issue_active.ratio,smsp__average_warps_issue_stalled_dispatch_stall_per_issue_active.ratio,smsp__average_warps_issue_stalled_drain_per_issue_active.ratio,smsp__average_warps_issue_stalled_imc_miss_per_issue_active.ratio,smsp__average_warps_issue_stalled_lg_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio,smsp__average_warps_issue_stalled_math_pipe_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_membar_per_issue_active.ratio,smsp__average_warps_issue_stalled_mio_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_misc_per_issue_active.ratio,smsp__average_warps_issue_stalled_no_instruction_per_issue_active.ratio,smsp__average_warps_issue_stalled_not_selected_per_issue_active.ratio,smsp__average_warps_issue_stalled_short_scoreboard_per_issue_active.ratio,smsp__average_warps_issue_stalled_sleeping_per_issue_active.ratio,smsp__average_warps_issue_stalled_tex_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_wait_per_issue_active.ratio taskset -c 0,2,4,6 /home/wei/code/password/hykem/build-v4/bench_hybrid_overlap --config /home/wei/code/password/hykem/configs/bench_v1.conf --backend cuda_v2 --group X25519MLKEM768 --batch 128 --profile
+==PROF== Connected to process 17227 (/home/wei/code/password/hykem/build-v4/bench_hybrid_overlap)
+==ERROR== ERR_NVGPUCTRPERM - The user does not have permission to access NVIDIA GPU Performance Counters on the target device 0. For instructions on enabling permissions and to get more information see https://developer.nvidia.com/ERR_NVGPUCTRPERM
+==PROF== Disconnected from process 17227
+
+[exit 1]
+
+$ taskset -c 0,2,4,6 /home/wei/code/password/hykem/build-v4/bench_hybrid_overlap --config /home/wei/code/password/hykem/configs/bench_v1.conf --backend cuda_v2 --group X25519MLKEM768 --batch 128 --diagnose
+batch,replay,h2d_us,kernel_us,d2h_us,wall_to_wipe_us,cleanse_us,device_clean_us,hash_us,matrix_gen_us,noise_us,ntt_fused_us
+128,1,36.96,96.864,28.672,291.852,6.815,15.36,47.712,28.672,10.432,9.024
+128,2,34.976,97.824,39.328,185.518,6.842,38.496,49.696,27.84,10.048,9.216
+128,3,26.656,106.496,39.104,198.67,6.833,36.672,57.536,28.608,10.112,8.192
+128,4,18.336,89.568,39.36,164.515,6.824,32.32,41.504,28.608,10.24,8.192
+128,5,39.904,92.608,41.248,190.937,6.87,33.504,44.48,28.672,10.24,8.192
+128,6,27.904,93.344,23.2,159.619,6.833,25.952,44.256,28.608,10.24,8.288
+128,7,15.168,86.56,39.68,154.982,6.833,33.024,37.408,28.672,10.24,8.192
+128,8,27.36,89.504,40.512,177.712,6.87,30.144,40.352,28.672,10.24,8.192
+128,9,38.752,93.76,39.872,188.834,6.824,33.856,44.608,28.672,10.24,8.256
+128,10,14.72,84.96,40.32,155.523,6.833,29.312,35.936,28.544,10.24,9.216
+128,11,33.76,97.632,24.384,170.025,6.833,33.984,49.504,28.672,10.24,8.192
+128,12,26.048,83.584,22.656,151.822,6.833,26.496,34.432,28.672,10.24,8.384
+128,13,17.184,91.328,40.8,170.806,6.823,32.928,43.2,28.672,10.24,8.192
+128,14,26.464,91.072,31.488,172.238,6.888,30.976,42.944,27.904,10.048,9.152
+128,15,14.368,98.432,33.952,169.199,6.824,38.752,49.28,28.672,10.24,8.192
+128,16,36.384,98.08,99.456,241.652,6.833,42.88,49.056,28.544,10.24,8.192
+128,17,16.928,84.8,45.92,170.778,6.833,33.952,35.648,28.672,10.24,8.256
+128,18,56.128,179.776,19.968,399.471,6.888,27.296,130.624,28.672,10.24,9.216
+128,19,17.12,81.472,19.712,148.295,6.824,23.296,33.344,27.648,10.24,8.352
+128,20,24.64,101.92,26.976,182.8,6.815,34.464,53.792,28.672,10.24,8.192
+128,21,16.576,77.792,30.016,144.557,6.815,28.352,29.728,28.608,10.24,8.192
+128,22,16.512,89.664,32.864,163.146,6.861,44.96,41.536,28.672,10.24,8.192
+128,23,18.688,79.872,19.008,150.041,6.796,22.976,30.72,28.672,10.24,9.216
+128,24,25.248,85.664,19.744,150.592,6.824,28.384,37.536,28.672,9.408,9.024
+128,25,16.256,77.696,29.6,144.585,6.814,30.816,29.568,28.672,10.24,8.192
+128,26,45.216,90.624,18.976,175.829,6.888,24.032,42.496,28.672,10.24,8.192
+128,27,31.072,92.768,18.4,159.969,6.814,28.704,43.616,28.672,10.24,8.32
+128,28,16.16,88.768,26.272,150.058,6.806,23.904,40.704,28.608,10.24,8.192
+128,29,17.056,79.136,18.432,135.373,6.815,33.792,31.008,28.672,10.24,8.192
+128,30,16.48,90.752,30.784,153.53,6.824,32.704,42.624,27.776,10.112,8.416
+128,31,39.52,86.368,32.864,216.18,6.97,26.528,37.216,28.672,10.24,8.384
+128,32,21.728,79.168,18.688,159.445,6.907,24.32,31.04,28.672,10.24,8.192
+128,33,25.696,84.64,13.6,156.45,6.898,20.192,36.512,28.672,10.24,8.192
+128,34,15.232,85.248,18.912,140.057,6.806,22.048,37.12,28.672,10.24,8.192
+128,35,26.112,98.528,38.368,192.397,6.907,74.272,50.4,28.672,10.24,8.192
+128,36,13.28,81.152,27.968,149.838,6.824,25.28,32,28.672,10.24,9.216
+128,37,14.752,77.952,23.648,141.058,6.815,140.192,28.8,28.672,10.24,8.192
+128,38,54.528,93.632,43.104,316.539,6.888,31.648,44.48,28.672,10.24,9.216
+128,39,19.136,91.648,30.784,180.329,6.824,32.704,42.496,28.672,10.24,8.224
+128,40,14.336,96.64,30.912,187.255,6.879,33.6,47.744,29.44,10.24,8.192
+128,41,12.832,85.664,29.12,153.374,6.805,29.248,37.536,28.672,10.24,8.192
+128,42,31.648,103.136,36,192.003,6.824,29.536,53.984,28.672,10.24,8.192
+128,43,16.448,100.864,30.816,201.508,6.898,29.6,52.736,28.672,9.376,9.056
+128,44,22.208,90.88,25.792,177.308,7.935,29.504,42.752,28.672,10.24,8.192
+128,45,18.4,94.272,32.128,176.509,6.842,30.336,46.144,28.672,10.24,8.192
+128,46,16.224,86.496,33.472,162.88,6.814,28.992,38.368,28.672,10.24,8.192
+128,47,13.92,94.336,39.232,178.345,6.898,31.424,46.208,28.672,10.24,8.192
+128,48,34.976,98.592,17.536,173.038,6.833,28.544,49.44,28.672,10.24,8.192
+
+[exit 0]

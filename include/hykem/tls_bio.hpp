@@ -10,6 +10,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace hykem {
 
@@ -38,10 +39,20 @@ struct TlsKemResult {
 using TlsKemCompletion = std::function<void(std::optional<TlsKemResult>)>;
 using TlsKemSubmit = std::function<void(Bytes, TlsKemCompletion)>;
 
+struct TlsHandshakeSample {
+    // Admission to successful certificate, exporter and application record checks.
+    double wall_us;
+    // Time inside the built-in X.509 chain and hostname verification.
+    double cert_verify_us;
+    // Outgoing ClientHello to outgoing ServerHello, including server KEX and any ASYNC wait.
+    double negotiation_us;
+};
+
 struct TlsConcurrentStats {
     std::size_t completed = 0;
     std::size_t provider_submissions = 0;
     std::size_t async_pauses = 0;
+    std::vector<TlsHandshakeSample> samples;
 };
 
 class TlsBioContexts {
@@ -53,11 +64,13 @@ public:
     void handshake(TlsTamper tamper = TlsTamper::None) const;
     void check_application_data() const;
 
-    // Optional Group A server provider. submit() must eventually call its
+    // Optional RFC 10024 server provider. submit() must eventually call its
     // completion once; progress() drives the scheduler on this thread.
+    // max_in_flight admits connections in bounded windows. Zero uses one window.
     TlsConcurrentStats handshake_concurrent(std::size_t connections, std::chrono::microseconds timeout,
                                             std::chrono::microseconds poll_interval,
-                                            TlsKemSubmit submit = {}, std::function<bool()> progress = {}) const;
+                                            TlsKemSubmit submit = {}, std::function<bool()> progress = {},
+                                            std::size_t max_in_flight = 0, bool sample_phases = false) const;
 
 private:
     using Context = std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)>;

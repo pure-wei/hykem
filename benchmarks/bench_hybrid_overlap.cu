@@ -16,7 +16,7 @@
 namespace {
 
 using namespace hykem;
-constexpr auto group = Group::x25519_mlkem768;
+constexpr std::size_t kem_secret_bytes = 32;
 constexpr std::array<unsigned, 7> frozen{1, 4, 8, 16, 32, 64, 128};
 
 struct Config {
@@ -108,6 +108,7 @@ struct Options {
     bool phase_events = false;
     std::string output;
     std::optional<unsigned> batch;
+    Group group = Group::x25519_mlkem768;
     GpuImplementation implementation = GpuImplementation::cuda_baseline;
     std::optional<GpuImplementation> compare;
     bool diagnose = false, profile = false, verify = false;
@@ -115,6 +116,7 @@ struct Options {
 
 Options options(int argc, char** argv) {
     Options result;
+    std::optional<GpuImplementation> backend;
     for (int i = 1; i < argc; ++i) {
         const std::string flag = argv[i];
         if (flag == "--phase-events") result.phase_events = true;
@@ -128,13 +130,17 @@ Options options(int argc, char** argv) {
             else if (flag == "--output") result.output = value;
             else if (flag == "--workers-config") result.workers_config = value;
             else if (flag == "--batch") result.batch = positive(value);
-            else if (flag == "--backend") result.implementation = parse_backend(value);
+            else if (flag == "--group") result.group = parse_group(value);
+            else if (flag == "--backend") backend = parse_backend(value);
             else if (flag == "--compare") result.compare = parse_backend(value);
             else throw std::invalid_argument("unknown option: " + flag);
         }
     }
+    result.implementation = backend.value_or(result.group == Group::x25519_mlkem768
+                                                ? GpuImplementation::cuda_baseline
+                                                : GpuImplementation::cuda_v2);
     if (result.batch && std::find(frozen.begin(), frozen.end(), *result.batch) == frozen.end()) {
-        throw std::invalid_argument("--batch must be in the frozen Group A matrix");
+        throw std::invalid_argument("--batch must be in the frozen batch matrix");
     }
     if ((result.phase_events && (result.diagnose || result.profile || result.verify || result.compare ||
                                 result.implementation != GpuImplementation::cuda_v2)) ||
@@ -143,21 +149,28 @@ Options options(int argc, char** argv) {
         (result.compare && (*result.compare == result.implementation || result.profile || result.diagnose || result.verify))) {
         throw std::invalid_argument("incompatible profiling or comparison options");
     }
+    if (!result.profile && !result.diagnose) {
 #ifndef OQS_ENABLE_KEM_ml_kem_768_x86_64
-    if (!result.profile && !result.diagnose) throw std::runtime_error("liboqs ML-KEM-768 x86_64 routine unavailable");
-#else
-    if (!result.profile && !result.diagnose &&
-        (!OQS_CPU_has_extension(OQS_CPU_EXT_AVX2) || !OQS_CPU_has_extension(OQS_CPU_EXT_BMI2) ||
-         !OQS_CPU_has_extension(OQS_CPU_EXT_POPCNT))) {
-        throw std::runtime_error("CPU lacks AVX2/BMI2/POPCNT for the liboqs CPU baseline");
-    }
+        if (result.group != Group::p384_mlkem1024) {
+            throw std::runtime_error("liboqs ML-KEM-768 x86_64 routine unavailable");
+        }
 #endif
+#ifndef OQS_ENABLE_KEM_ml_kem_1024_x86_64
+        if (result.group == Group::p384_mlkem1024) {
+            throw std::runtime_error("liboqs ML-KEM-1024 x86_64 routine unavailable");
+        }
+#endif
+        if (!OQS_CPU_has_extension(OQS_CPU_EXT_AVX2) || !OQS_CPU_has_extension(OQS_CPU_EXT_BMI2) ||
+            !OQS_CPU_has_extension(OQS_CPU_EXT_POPCNT)) {
+            throw std::runtime_error("CPU lacks AVX2/BMI2/POPCNT for the liboqs CPU baseline");
+        }
+    }
     return result;
 }
 
 using Shares = std::vector<Bytes>;
 
-Shares make_shares(unsigned count) {
+Shares make_shares(Group group, unsigned count) {
     Shares shares;
     shares.reserve(count);
     for (unsigned i = 0; i < count; ++i) shares.push_back(generate_client(group, Backend::liboqs).share);
@@ -177,6 +190,7 @@ double us(std::uint64_t ns) { return static_cast<double>(ns) / 1000; }
 Timing run_batch(Path path, CpuWorkers& workers, GpuBackend& gpu, std::uint64_t id,
                  const Bytes* shares, unsigned count, GpuImplementation implementation,
                  std::vector<ServerResult>* verified = nullptr) {
+    const auto group = gpu.group();
     const Timer wall;
     Timing timing;
     if (verified != nullptr) verified->resize(count);
@@ -211,33 +225,36 @@ Timing run_batch(Path path, CpuWorkers& workers, GpuBackend& gpu, std::uint64_t 
         Bytes server_ec;
         SecretBytes ec;
     };
+    const auto& definition = spec(group);
+    const auto ek_bytes = definition.kem_public_bytes;
+    const auto ct_bytes = definition.kem_ciphertext_bytes;
     std::vector<Item> items(count);
-    Bytes ek(count * mlkem768_ek_bytes), ct(count * mlkem768_ct_bytes);
-    SecretBytes ss(count * mlkem768_secret_bytes);
+    Bytes ek(count * ek_bytes), ct(count * ct_bytes);
+    SecretBytes ss(count * kem_secret_bytes);
     const bool compact = uses_compact_transport(implementation);
     if (compact) {
-        // Group A uses EK first. Pack while checking wire length, without
-        // dispatching workers or allocating a second copy of each EK.
-        const auto& definition = spec(group);
+        // Pack directly from the group's wire order while checking length.
+        const auto ec_offset = definition.kem_first ? ek_bytes : 0;
+        const auto ek_offset = definition.kem_first ? 0 : definition.ecdhe_share_bytes;
         for (unsigned i = 0; i < count; ++i) {
             const auto& share = shares[i];
             if (share.size() != definition.client_share_bytes) {
                 throw std::invalid_argument("incorrect RFC 10024 share length");
             }
-            const auto* split = share.data() + mlkem768_ek_bytes;
-            std::copy(share.data(), split, ek.data() + i * mlkem768_ek_bytes);
-            items[i].peer.ecdhe.assign(split, share.data() + share.size());
+            std::copy_n(share.data() + ek_offset, ek_bytes, ek.data() + i * ek_bytes);
+            const auto* ec = share.data() + ec_offset;
+            items[i].peer.ecdhe.assign(ec, ec + definition.ecdhe_share_bytes);
         }
     } else {
         workers.run(count, [&](std::size_t i) {
             items[i].peer = decode_share(group, ShareRole::client, shares[i]);
-            std::copy(items[i].peer.kem.begin(), items[i].peer.kem.end(), ek.data() + i * mlkem768_ek_bytes);
+            std::copy(items[i].peer.kem.begin(), items[i].peer.kem.end(), ek.data() + i * ek_bytes);
         });
     }
     timing.pre = us(wall.elapsed_ns());
 
     std::vector<double> x_samples(count);
-    const auto x25519 = [&] {
+    const auto derive_ecdhe = [&] {
         const Timer phase;
         workers.run(count, [&](std::size_t i) {
             const Timer active;
@@ -251,12 +268,12 @@ Timing run_batch(Path path, CpuWorkers& workers, GpuBackend& gpu, std::uint64_t 
         for (const auto sample : x_samples) timing.x_service += sample / workers.parallelism(count);
         timing.x_dispatch = timing.x - timing.x_service;
     };
-    if (path == Path::sync) x25519();
+    if (path == Path::sync) derive_ecdhe();
     const Timer submission;
     const auto execution = path == Path::graph ? GpuExecution::graph : GpuExecution::eager;
     const auto request = gpu.submit_batch(id, ek.data(), ek.size(), count, execution);
     timing.submit = us(submission.elapsed_ns());
-    if (path != Path::sync) x25519();
+    if (path != Path::sync) derive_ecdhe();
     const Timer wait;
     const auto dev = gpu.wait_batch(request, ct.data(), ct.size(), ss.data(), ss.size());
     timing.wait = us(wait.elapsed_ns());
@@ -279,13 +296,13 @@ Timing run_batch(Path path, CpuWorkers& workers, GpuBackend& gpu, std::uint64_t 
     const auto finish_item = [&](std::size_t i) {
         const Timer phase;
         const auto& item = items[i];
-        SecretBytes kem_secret(mlkem768_secret_bytes);
-        std::memcpy(kem_secret.data(), ss.data() + i * mlkem768_secret_bytes, mlkem768_secret_bytes);
+        SecretBytes kem_secret(kem_secret_bytes);
+        std::memcpy(kem_secret.data(), ss.data() + i * kem_secret_bytes, kem_secret_bytes);
         auto shared = combine_shared_secret(group, item.ec, kem_secret);
         auto derived = derive_hybrid_key(shared);
         kdf[i] = us(phase.elapsed_ns());
-        const auto* first = ct.data() + i * mlkem768_ct_bytes;
-        auto share = encode_share(group, ShareRole::server, item.server_ec, Bytes(first, first + mlkem768_ct_bytes));
+        const auto* first = ct.data() + i * ct_bytes;
+        auto share = encode_share(group, ShareRole::server, item.server_ec, Bytes(first, first + ct_bytes));
         if (verified != nullptr) (*verified)[i] = {std::move(share), std::move(shared), std::move(derived)};
     };
     // The default V2 route also finalizes the largest bucket on the caller thread.
@@ -321,7 +338,7 @@ double quantile(const std::vector<double>& sorted, double probability) {
     return sorted[lo] + (rank - lo) * (sorted[hi] - sorted[lo]);
 }
 
-void summarize(std::ostream& out, Path path, GpuImplementation implementation, unsigned batch,
+void summarize(std::ostream& out, Group group, Path path, GpuImplementation implementation, unsigned batch,
                unsigned round, unsigned order, const std::string& cpus, double round_wall,
                const std::vector<Timing>& samples) {
     const auto mean = [&](double Timing::*field) {
@@ -355,9 +372,9 @@ void summarize(std::ostream& out, Path path, GpuImplementation implementation, u
 }
 
 void measure(const Options& opts, const Config& config, CpuWorkers& workers, std::ostream& out) {
-    GpuBackend base(opts.implementation, config.buckets, opts.phase_events);
+    GpuBackend base(opts.implementation, config.buckets, opts.phase_events, opts.group);
     std::unique_ptr<GpuBackend> candidate;
-    if (opts.compare) candidate = std::make_unique<GpuBackend>(*opts.compare, config.buckets);
+    if (opts.compare) candidate = std::make_unique<GpuBackend>(*opts.compare, config.buckets, false, opts.group);
     struct Route { Path path; GpuImplementation implementation; GpuBackend* backend; };
     std::vector<Route> routes;
     for (const auto path : paths) {
@@ -370,14 +387,14 @@ void measure(const Options& opts, const Config& config, CpuWorkers& workers, std
     std::uint64_t id = 0;
     for (const auto batch : config.buckets) {
         if (opts.batch && batch != *opts.batch) continue;
-        const auto warm = make_shares(batch * config.warmup);
+        const auto warm = make_shares(opts.group, batch * config.warmup);
         for (const auto& route : routes) {
             for (unsigned b = 0; b < config.warmup; ++b) {
                 run_batch(route.path, workers, *route.backend, ++id, warm.data() + b * batch, batch, route.implementation);
             }
         }
         for (unsigned round = 1; round <= config.rounds; ++round) {
-            const auto input = make_shares(batch * config.batches);
+            const auto input = make_shares(opts.group, batch * config.batches);
             // Reverse every pair's order between adjacent rounds. Inputs
             // shared by treatments here contain only public values.
             if (round > 1) std::reverse(routes.begin(), routes.end());
@@ -390,26 +407,27 @@ void measure(const Options& opts, const Config& config, CpuWorkers& workers, std
                                            input.data() + b * batch, batch, route.implementation);
                 }
                 const auto elapsed = us(timer.elapsed_ns());
-                summarize(out, route.path, route.implementation, batch, round, ++order, config.cpus, elapsed, samples);
+                summarize(out, opts.group, route.path, route.implementation, batch, round, ++order,
+                          config.cpus, elapsed, samples);
             }
         }
     }
 }
 
 void verify(const Options& opts, const Config& config, CpuWorkers& workers) {
-    GpuBackend gpu(opts.implementation, config.buckets);
+    GpuBackend gpu(opts.implementation, config.buckets, false, opts.group);
     for (const auto path : paths) {
         for (const unsigned batch : {1u, 17u, 128u}) {
             std::vector<ClientState> clients;
             Shares shares;
             std::vector<ServerResult> server;
             for (unsigned i = 0; i < batch; ++i) {
-                clients.push_back(generate_client(group, Backend::liboqs));
+                clients.push_back(generate_client(opts.group, Backend::liboqs));
                 shares.push_back(clients.back().share);
             }
             run_batch(path, workers, gpu, static_cast<unsigned>(path), shares.data(), batch, opts.implementation, &server);
             for (unsigned i = 0; i < batch; ++i) {
-                const auto client = finish(group, Backend::liboqs, std::move(clients[i]), server[i].share);
+                const auto client = finish(opts.group, Backend::liboqs, std::move(clients[i]), server[i].share);
                 if (!(client.shared_secret == server[i].shared_secret) || !(client.derived_key == server[i].derived_key)) {
                     throw std::runtime_error("hybrid overlap round trip failed");
                 }
@@ -424,7 +442,8 @@ void check_cuda(cudaError_t result) {
 }
 
 void diagnose(const Options& opts, const Config& config, std::ostream& out) {
-    GpuBackend gpu(opts.implementation, config.buckets, opts.diagnose);
+    GpuBackend gpu(opts.implementation, config.buckets, opts.diagnose, opts.group);
+    const auto& definition = spec(opts.group);
     if (opts.diagnose) {
         out << "batch,replay,h2d_us,kernel_us,d2h_us,wall_to_wipe_us,cleanse_us,device_clean_us";
         for (std::size_t i = 0; i < gpu_stage_count(opts.implementation); ++i) {
@@ -436,13 +455,13 @@ void diagnose(const Options& opts, const Config& config, std::ostream& out) {
     for (const auto batch : config.buckets) {
         if (opts.batch && batch != *opts.batch) continue;
         Bytes ek;
-        ek.reserve(batch * mlkem768_ek_bytes);
+        ek.reserve(batch * definition.kem_public_bytes);
         for (unsigned i = 0; i < batch; ++i) {
-            const auto key = kem_keygen(group, Backend::liboqs);
+            const auto key = kem_keygen(opts.group, Backend::liboqs);
             ek.insert(ek.end(), key.public_key.begin(), key.public_key.end());
         }
-        Bytes ct(batch * mlkem768_ct_bytes);
-        SecretBytes ss(batch * mlkem768_secret_bytes);
+        Bytes ct(batch * definition.kem_ciphertext_bytes);
+        SecretBytes ss(batch * kem_secret_bytes);
         const auto run = [&] {
             const auto token = gpu.submit_batch(++id, ek.data(), ek.size(), batch,
                                                opts.diagnose ? GpuExecution::graph : GpuExecution::eager);
@@ -474,7 +493,8 @@ int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "Options: --config FILE --output CSV --batch N --backend cuda_baseline|cuda_v2|cupqc_async "
-                         "--compare BACKEND --verify --diagnose --profile --phase-events --workers-config FILE\n";
+                         "--compare BACKEND --verify --diagnose --profile --phase-events --workers-config FILE\n"
+                         "         --group X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024\n";
             return 0;
         }
         const auto opts = options(argc, argv);

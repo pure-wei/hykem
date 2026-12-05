@@ -10,7 +10,6 @@
 namespace {
 
 using namespace hykem;
-constexpr auto group = Group::x25519_mlkem768;
 using Clock = SchedulerClock;
 
 void require(bool ok, const char* message) {
@@ -18,9 +17,13 @@ void require(bool ok, const char* message) {
 }
 
 CostModel model() {
-    return {"sm_89", {{1, 0, 40, 65, 7, 2, 55, 110},
-                      {4, 2, 95, 70, 15, 5, 160, 170},
-                      {8, 4, 150, 85, 30, 10, 260, 280}}};
+    CostModel table{"test", {{1, 0, 40, 65, 7, 2, 55, 110},
+                             {4, 2, 95, 70, 15, 5, 160, 170},
+                             {8, 4, 150, 85, 30, 10, 260, 280}}};
+    for (unsigned batch : {16u, 32u, 64u, 128u}) {
+        table.batches.push_back({batch, 4, 150, 85, 30, 10, 260, 280});
+    }
+    return table;
 }
 
 void check_workers(CpuWorkers& workers) {
@@ -35,7 +38,7 @@ void check_gpu_tokens(GpuBackend& gpu, const Bytes& ek) {
     auto a = gpu.submit_batch(1, ek.data(), ek.size(), 1, GpuExecution::graph);
     auto b = gpu.submit_batch(1, ek.data(), ek.size(), 1, GpuExecution::graph);
     require(a.slot != b.slot, "simultaneous batches share a slot");
-    Bytes ct(mlkem768_ct_bytes);
+    Bytes ct(spec(gpu.group()).kem_ciphertext_bytes);
     SecretBytes ss(mlkem768_secret_bytes);
     for (const auto token : {b, a}) {
         gpu.wait_batch(token, ct.data(), ct.size(), ss.data(), ss.size());
@@ -57,6 +60,7 @@ SchedulerOptions options(SchedulingPolicy policy) {
 }
 
 void check_pipeline(CpuWorkers& workers, GpuBackend& gpu) {
+    const auto group = gpu.group();
     HybridScheduler scheduler(workers, &gpu, model(), options(SchedulingPolicy::fixed_batch_gpu));
     std::vector<ClientState> clients;
     std::vector<ScheduledResult> results;
@@ -86,7 +90,58 @@ void check_pipeline(CpuWorkers& workers, GpuBackend& gpu) {
     }
 }
 
+void check_group_batches(CpuWorkers& workers, GpuBackend& gpu) {
+    const auto group = gpu.group();
+    for (unsigned size : {1u, 4u, 8u, 16u, 32u, 64u, 128u, 3u, 17u, 65u}) {
+        auto opts = options(SchedulingPolicy::fixed_batch_gpu);
+        opts.fixed_batch = model().covering(size).batch;
+        HybridScheduler scheduler(workers, &gpu, model(), opts);
+        std::vector<ClientState> clients;
+        clients.reserve(size);
+        unsigned completed = 0;
+        for (unsigned i = 0; i < size; ++i) {
+            clients.push_back(generate_client(group, Backend::openssl));
+            scheduler.submit(group, clients.back().share, Clock::now(), [&, i](ScheduledResult r) {
+                require(r.token && r.status == CompletionStatus::success && r.result,
+                        "scheduler missed or rejected a valid group batch");
+                if (i == 0) require(gpu.slot_is_clean(*r.token), "scheduler published a dirty slot");
+                const auto client = finish(group, Backend::openssl, std::move(clients[i]), r.result->share);
+                require(client.shared_secret == r.result->shared_secret && client.derived_key == r.result->derived_key,
+                        "scheduler combined the wrong group secrets");
+                ++completed;
+            });
+        }
+        scheduler.drain();
+        require(completed == size && scheduler.stats().gpu_batches == 1, "unexpected group batch count");
+    }
+}
+
+void check_rejected_batch(CpuWorkers& workers, GpuBackend& gpu, const Bytes& share) {
+    const auto group = gpu.group();
+    const auto& definition = spec(group);
+    auto bad = share;
+    const auto ek = definition.kem_first ? 0 : definition.ecdhe_share_bytes;
+    bad[ek] = 0xff;
+    bad[ek + 1] |= 0x0f;
+    auto opts = options(SchedulingPolicy::fixed_batch_gpu);
+    opts.cpu_batch = 1;
+    HybridScheduler scheduler(workers, &gpu, model(), opts);
+    unsigned completed = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        scheduler.submit(group, i == 3 ? bad : share, Clock::now(), [&](ScheduledResult r) {
+            const bool rejected = completed == 3;
+            require(!r.token && r.id == completed + 1, "invalid EK batch was resubmitted to GPU or reordered");
+            require(r.status == (rejected ? CompletionStatus::failed : CompletionStatus::success),
+                    "individual validation did not isolate the invalid group EK");
+            ++completed;
+        });
+    }
+    scheduler.drain();
+    require(completed == 4 && scheduler.stats().gpu_requests == 0, "invalid EK batch escaped validation");
+}
+
 void check_timeout_and_fallback(CpuWorkers& workers, GpuBackend& gpu, const Bytes& share) {
+    const auto group = gpu.group();
     auto opts = options(SchedulingPolicy::fixed_batch_gpu);
     opts.p99_sla_us = 50'000;
     HybridScheduler scheduler(workers,&gpu,model(),opts);
@@ -120,7 +175,8 @@ void check_timeout_and_fallback(CpuWorkers& workers, GpuBackend& gpu, const Byte
 
 void check_tls(CpuWorkers& workers, GpuBackend& gpu, const char* certs) {
     using namespace std::chrono_literals;
-    const TlsBioContexts contexts("X25519MLKEM768",certs);
+    const auto group = gpu.group();
+    const TlsBioContexts contexts(std::string(spec(group).name), certs);
     require(contexts.handshake_concurrent(16,3s,10us).completed==16,"native concurrent BIO failed");
     auto opts = options(SchedulingPolicy::fixed_batch_gpu);
     HybridScheduler scheduler(workers,&gpu,model(),opts);
@@ -138,8 +194,8 @@ void check_tls(CpuWorkers& workers, GpuBackend& gpu, const char* certs) {
     scheduler.drain();
     require(async.completed==24 && async.provider_submissions==24 && async.async_pauses>=24 &&
             scheduler.stats().gpu_requests==24 && scheduler.stats().peak_in_flight==2,
-            "TLS Group A did not complete GPU-backed asynchronous handshakes");
-    std::cout << async.completed << " async TLS Group A sessions, " << async.provider_submissions
+            "TLS group did not complete GPU-backed asynchronous handshakes");
+    std::cout << async.completed << " async TLS " << spec(group).name << " sessions, " << async.provider_submissions
               << " actual provider submissions, " << async.async_pauses
               << " WANT_ASYNC observations, two GPU slots used\n";
 }
@@ -153,13 +209,17 @@ int main(int argc, char** argv) {
         cpus.resize(std::min<std::size_t>(4, cpus.size()));
         CpuWorkers workers(cpus);
         check_workers(workers);
-        GpuBackend gpu(GpuImplementation::cuda_v2, {1, 4, 8});
-        const auto public_key = generate_client(group, Backend::liboqs);
-        const auto ek = decode_share(group, ShareRole::client, public_key.share).kem;
-        check_gpu_tokens(gpu, ek);
-        check_pipeline(workers,gpu);
-        check_timeout_and_fallback(workers,gpu,public_key.share);
-        check_tls(workers,gpu,argv[1]);
+        for (const auto group : {Group::x25519_mlkem768, Group::p256_mlkem768, Group::p384_mlkem1024}) {
+            GpuBackend gpu(GpuImplementation::cuda_v2, model().buckets(), false, group);
+            const auto public_key = generate_client(group, Backend::liboqs);
+            const auto ek = decode_share(group, ShareRole::client, public_key.share).kem;
+            check_gpu_tokens(gpu, ek);
+            check_pipeline(workers, gpu);
+            check_group_batches(workers, gpu);
+            check_rejected_batch(workers, gpu, public_key.share);
+            check_timeout_and_fallback(workers, gpu, public_key.share);
+            check_tls(workers, gpu, argv[1]);
+        }
         std::cout << "scheduler and pipeline checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
