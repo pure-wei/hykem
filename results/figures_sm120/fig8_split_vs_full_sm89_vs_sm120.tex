@@ -1,0 +1,23 @@
+% Group A closed-batch latency for CPU-only, split offload and full GPU offload on Ada (strong CPU) and Blackwell (weak CPU).
+% In the preamble use \usepackage{booktabs}.
+\begin{tabular}{lrrrr}
+\toprule
+Host & B & CPU (µs) & Split (µs) & Full (µs) \\
+\midrule
+sm_89 & 1 & 40.7 & 98.1 & 456.5 \\
+sm_89 & 4 & 144.1 & 194.2 & 444.8 \\
+sm_89 & 8 & 182.1 & 255.5 & 449.7 \\
+sm_89 & 16 & 265.0 & 333.4 & 460.1 \\
+sm_89 & 32 & 439.2 & 501.0 & 601.1 \\
+sm_89 & 64 & 785.7 & 830.9 & 549.8 \\
+sm_89 & 128 & 1532.4 & 1544.4 & 977.5 \\
+sm_120 & 1 & 79.3 & 119.7 & 333.0 \\
+sm_120 & 4 & 303.4 & 166.5 & 337.6 \\
+sm_120 & 8 & 483.4 & 145.8 & 339.8 \\
+sm_120 & 16 & 614.5 & 119.5 & 344.8 \\
+sm_120 & 32 & 648.0 & 126.4 & 357.6 \\
+sm_120 & 64 & 1291.0 & 127.7 & 379.0 \\
+sm_120 & 128 & 2565.9 & 141.0 & 427.9 \\
+sm_120 & 256 & 5119.5 & 190.7 & 520.4 \\
+\bottomrule
+\end{tabular}

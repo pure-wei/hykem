@@ -195,6 +195,26 @@ def cross_table(results, speedups):
     return lines
 
 
+def full_offload_table(results):
+    """Group A CPU / split / full closed-batch comparison for the same host."""
+    path = results / "v8_sm120_split_vs_full.csv"
+    if not path.is_file():
+        return ["_未运行 Split/Full 三方对照。_"]
+    data = rows(path)
+    by = defaultdict(lambda: defaultdict(list))
+    for row in data:
+        by[row["path"]][int(row["batch"])].append(num(row["p50_us"]))
+    lines = ["| B | CPU µs | Split µs | Full µs | Split/CPU | Full/CPU | Full/Split |",
+             "|---:|---:|---:|---:|---:|---:|---:|"]
+    for batch in sorted(by["gpu_full_graph"]):
+        cpu = median(by["cpu_avx2_mt"][batch])
+        split = median(by["gpu_overlap_graph"][batch])
+        full = median(by["gpu_full_graph"][batch])
+        lines.append(f"| {batch} | {cpu:.1f} | {split:.1f} | {full:.1f} | {cpu/split:.2f}× | "
+                     f"{cpu/full:.2f}× | {full/split:.2f}× |")
+    return lines
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results-dir", type=Path, default=Path("results"))
@@ -266,7 +286,14 @@ def main():
         "\n跨代图见 [fig7_arch_scaling_sm89_vs_sm120.pdf](figures_sm120/fig7_arch_scaling_sm89_vs_sm120.pdf)，"
         "RTT 图见 [fig6_tls_rtt.pdf](figures_sm120/fig6_tls_rtt.pdf)。\n")
 
-    sections.append("\n## 6. 限制与可移植性结论\n")
+    sections.append("\n## 6. Group A 全 GPU 卸载（Split vs Full）\n")
+    sections.append("独立引擎 `FullOffloadBackend`，7 轮 × 64 批，同轮交错；`Full/Split` 小于 1 表示全卸载更快。"
+                    "详见 [v8_sm120_full_offload_report.md](v8_sm120_full_offload_report.md) 与 "
+                    "[fig8](figures_sm120/fig8_split_vs_full_sm89_vs_sm120.pdf)。\n")
+    sections.extend(full_offload_table(results))
+    sections.append("")
+
+    sections.append("\n## 7. 限制与可移植性结论\n")
     sections.append(
         "1. **NCU 计数器不可用**：宿主机 `RmProfilingAdminOnly: 1`，容器 `CapEff` 不含 `CAP_SYS_ADMIN`，"
         "`ncu` 返回 `ERR_NVGPUCTRPERM`。本轮全部 timing 为 CUDA Event + `cuobjdump` SASS 审计，"

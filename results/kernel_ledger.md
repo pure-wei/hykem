@@ -185,3 +185,16 @@ Base `3f072e2` plus V3 working tree. Source and configuration SHA-256 `6cf1cdb69
 | `exp/gpu-full-offload` 的 X25519 内核 → 当前 sm_120 基线 | 三个源文件原样落位并原生编译。新增 `gpu_x25519` 测试：RFC 7748 KAT、338 组 OpenSSL 差分、低阶点拒收、守卫字节、100 次新鲜重放，四个实现全部通过。CTest **13/13**。 | 保留内核移植与测试 |
 | 特性分支“0 栈溢出”结论 | `ladder4_fast`/`ladder2`/`int32` 均 STACK 0、LOCAL 0；但参考实现 `x25519_v1` 为 **STACK 2304 B**。默认实现无溢出。 | 保留 `ladder4_fast` 为默认，禁止 v1 进生产路径 |
 | 全卸载图与 `sla_full_gpu` | 三方合并在 `gpu_batch.cu` 有 14 处、调度器有 14 处语义冲突；V8 引擎与 V7 时代特性分支结构分叉。 | 未合并。不做无数据的加速比结论，不出 Fig 8 |
+
+## 2026-12-06 · Group A 全 GPU 卸载三方对照（supersedes 上一条「未合并」）
+
+上一条记录的是合并不成；本轮改为**独立全卸载引擎**（`src/gpu/full_offload.cu`，双槽位、每批一次 H2D/D2H、每桶预捕获含 ML-KEM 与 X25519 两支路的 Graph），不复用 `BatchLayout`，主线 `split_mlkem` 未改。RTX 5090，`taskset -c 0,2,4,6`，7 轮 × 64 批交错。
+
+| 对照 | 证据 | 决策 |
+|---|---|---|
+| 全卸载正确性 | `bench_full_offload --verify`：GPU 产出的密文、服务端 X25519 公钥与两段秘密，经客户端 `finish()` 重建的会话密钥与 CPU 参考逐字节一致（8/8）。CTest **13/13**。 | 保留独立引擎 |
+| Full vs Split（B=1..256） | Split 在 B=4 起领先（1.82×），B=256 达 **26.85×**；Full 在 B=8 起才超过 CPU（1.42×），但**全批量落后 Split 2.0–3.0×**。 [CSV](v8_sm120_split_vs_full.csv) · [图](figures_sm120/fig8_split_vs_full_sm89_vs_sm120.pdf) | 主线继续用 Split |
+| 追不上 Split 的原因 | 单内核计时：`x25519_ladder4_fast` **307 µs/批且与批量无关**（`int32` 516 µs），同批 ML-KEM 仅 50–63 µs。梯子延迟进入每批关键路径。 | 记录为内核级限制；不归因于图结构 |
+| 跨硬件边界 | sm_89 归档：Full 在 **B=64** 反超 Split（1.51×）并超过 CPU（1.43×）。sm_120：Full 对 CPU 的交叉点前移到 **B=8**，但始终输给 Split。 | 保留「强 CPU 才需要全卸载」的边界结论 |
+
+未交付：`sla_full_gpu` 开放到达与 TLS 全卸载（需改 V8 调度器，本轮按 A 方案未动），fig8 无开放到达面板。

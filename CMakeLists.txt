@@ -65,10 +65,15 @@ if(HYKEM_ENABLE_CUDA)
         add_library(hykem_gpu src/gpu/gpu_backend.cu src/gpu/gpu_batch.cu
                               src/gpu/mlkem_cuda_baseline.cu src/gpu/mlkem_cuda_v2.cu
                               src/gpu/mlkem_batch_validation.cpp
-                              src/gpu/x25519_cuda.cu src/gpu/x25519_int32.cu)
+                              src/gpu/x25519_cuda.cu src/gpu/x25519_int32.cu
+                              src/gpu/full_offload.cu)
         target_include_directories(hykem_gpu PUBLIC include)
         target_link_libraries(hykem_gpu PUBLIC CUDA::cudart PRIVATE hykem_cpu)
         set_target_properties(hykem_gpu PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+        add_executable(bench_full_offload benchmarks/bench_full_offload.cu)
+        set_target_properties(bench_full_offload PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+        target_link_libraries(bench_full_offload PRIVATE hykem_gpu hykem_cpu hykem_workers Threads::Threads)
+        hykem_warnings(bench_full_offload)
         # Keep the documented per-thread register envelope. On sm_120 with
         # CUDA 13.0 ptxas allocates 44 registers for the compact ML-KEM-768
         # NTT where the sm_89 archive measured 40; pinning the ceiling

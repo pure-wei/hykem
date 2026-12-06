@@ -175,7 +175,23 @@
 跨代图见 [fig7_arch_scaling_sm89_vs_sm120.pdf](figures_sm120/fig7_arch_scaling_sm89_vs_sm120.pdf)，RTT 图见 [fig6_tls_rtt.pdf](figures_sm120/fig6_tls_rtt.pdf)。
 
 
-## 6. 限制与可移植性结论
+## 6. Group A 全 GPU 卸载（Split vs Full）
+
+独立引擎 `FullOffloadBackend`，7 轮 × 64 批，同轮交错；`Full/Split` 小于 1 表示全卸载更快。详见 [v8_sm120_full_offload_report.md](v8_sm120_full_offload_report.md) 与 [fig8](figures_sm120/fig8_split_vs_full_sm89_vs_sm120.pdf)。
+
+| B | CPU µs | Split µs | Full µs | Split/CPU | Full/CPU | Full/Split |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 79.3 | 119.7 | 333.0 | 0.66× | 0.24× | 2.78× |
+| 4 | 303.4 | 166.5 | 337.6 | 1.82× | 0.90× | 2.03× |
+| 8 | 483.4 | 145.8 | 339.8 | 3.32× | 1.42× | 2.33× |
+| 16 | 614.5 | 119.5 | 344.8 | 5.14× | 1.78× | 2.88× |
+| 32 | 648.0 | 126.4 | 357.6 | 5.13× | 1.81× | 2.83× |
+| 64 | 1291.0 | 127.7 | 379.0 | 10.11× | 3.41× | 2.97× |
+| 128 | 2565.9 | 141.0 | 427.9 | 18.19× | 6.00× | 3.03× |
+| 256 | 5119.5 | 190.7 | 520.4 | 26.85× | 9.84× | 2.73× |
+
+
+## 7. 限制与可移植性结论
 
 1. **NCU 计数器不可用**：宿主机 `RmProfilingAdminOnly: 1`，容器 `CapEff` 不含 `CAP_SYS_ADMIN`，`ncu` 返回 `ERR_NVGPUCTRPERM`。本轮全部 timing 为 CUDA Event + `cuobjdump` SASS 审计，不包含硬件计数器。
 2. **cuPQC 0.6.0 不支持 `sm_120`**：`CUPQC_ROOT` 为空，构建按 `HYKEM_HAVE_CUPQC=OFF`，因此没有 Fig 5 的同库对照与系统栈消融；自研 `cuda_v2` 路径完整可测。这本身是官方库的可移植性结论。
