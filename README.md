@@ -1,116 +1,102 @@
-# hykem
+# HyKEM V8
 
-单机 x86_64 CPU 与 NVIDIA GPU 上的 TLS 1.3 混合密钥协商实验。CPU 原型实现完整的 ECDHE、ML-KEM 和 HKDF 服务端路径，TLS 基准使用 OpenSSL 的 TLS 1.3 内存 BIO 握手。 [RFC 9954](https://www.rfc-editor.org/rfc/rfc9954.html) · [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html)
+HyKEM 是面向单机 x86-64 CPU 与 NVIDIA GPU 的 TLS 1.3 混合密钥协商实验原型。主线在 CPU 上运行 ECDHE，在 GPU 上批量运行 ML-KEM 服务端封装，由调度器按负载与 SLA 选择 CPU 或拆分卸载。论文复现从冻结配置、正确性门禁、原始样本到 Fig 1–6 均可追溯。以下归档对应主线实验提交 `d1d2dc2`。 [论文数据总表](results/PAPER_SUMMARY_SM89.md) · [V8 实测报告](results/v8_sm89_report.md) · [开发日志](results/kernel_ledger.md)
 
-| 组 | TLS NamedGroup | 客户端份额（字节） | 服务端份额（字节） | 共享秘密拼接顺序 |
+## 协议与运行路径
+
+| 组 | RFC 10024 NamedGroup | 客户端份额 | 服务端份额 | 共享秘密拼接 |
 |---|---|---:|---:|---|
-| A | `X25519MLKEM768` | 1216 | 1120 | ML-KEM、ECDHE |
-| B | `SecP256r1MLKEM768` | 1249 | 1153 | ECDHE、ML-KEM |
-| C | `SecP384r1MLKEM1024` | 1665 | 1665 | ECDHE、ML-KEM |
+| A | `X25519MLKEM768` | 1,216 B | 1,120 B | ML-KEM ‖ ECDHE |
+| B | `SecP256r1MLKEM768` | 1,249 B | 1,153 B | ECDHE ‖ ML-KEM |
+| C | `SecP384r1MLKEM1024` | 1,665 B | 1,665 B | ECDHE ‖ ML-KEM |
 
-## 环境与构建
+表内长度为 TLS key share 载荷。相同协商组的 CPU、自研 CUDA 和 cuPQC 路径使用相同线格式。三组完整握手使用固定测试证书与 `TLS_AES_256_GCM_SHA384`，验证证书和主机名、双向 exporter 及应用数据。 [RFC 10024，§4](https://www.rfc-editor.org/rfc/rfc10024.html#section-4) · [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) · [TLS 基准](benchmarks/bench_tls_handshake.cu)
 
-在仓库根目录执行以下命令。Linux 主机需要支持 C++17 的 GCC 或 Clang、CMake 3.22+、Ninja、GNU Make、Perl、`curl`、`taskset` 和 Python 3.11。Ubuntu 或 Debian 可通过以下命令安装工具。
+- **自研 ML-KEM。** `cuda_v2` 的 Compact SoA 分四阶段执行 warp Keccak 哈希、融合矩阵生成与拒绝采样、融合噪声采样与公钥解码、共享内存 NTT/乘加/INTT 与编码。ML-KEM-768/1024 每请求全局工作区分别为 5,504/9,344 B，比 cuPQC 0.6.0 少 17.3%/13.1%。生产内核峰值为 40 REG/thread，`STACK=0`、`LOCAL=0`。A/B 小桶的孤立 GPU 核较快。cuPQC 在三组 B=128 的孤立核上更快，本次八流测量也未证实自研吞吐优势。 [CUDA 实现](src/gpu/mlkem_cuda_v2.cu) · [资源审计](results/v8_sm89_constant_time_audit.md) · [V8 对照](results/v8_sm89_report.md)
+- **批处理与调度。** 两个 pinned host/device 槽位交错推进，CUDA Graph 按 `1,4,8,16,32,64,128` 桶捕获。每批先验 FIPS 203 公钥模数，上传当次新鲜的每请求 32 B 随机币，再回放 Graph。完成按 batch ID 和 generation ID 校验。最后一次消费后清理秘密与 scratch，复用前等待设备清零。SLA 调度器依据公开组别、队列、等待时间、槽位与离线代价表选择批量或 CPU 快路径。 [GPU 批量 ABI](include/hykem/gpu_backend.hpp) · [调度器](src/scheduler/hybrid_scheduler.cpp) · [评测契约](.agent/skills/hykem-kernel-opt/SKILL.md)
+- **完整异步 TLS。** OpenSSL 4.1.0 的服务端 KEYMGMT/KEM Provider 把三组封装交给同一个调度器。四个 BIO worker 各持有自己的 OpenSSL ASYNC job，通过就绪队列按完成通知恢复。原生 OpenSSL 执行客户端、证书、签名与 TLS 记录协议。RTT 实验按连接为 BIO 握手飞行注入延迟。 [Provider](src/tls/async_kem_provider.cpp) · [BIO 驱动](src/tls/tls_bio.cpp) · [V5 主机侧验证](results/v5_sm89_report.md)
+- **同口径 NVIDIA 对照。** `cupqc_async` 使用 cuPQC-PK 0.6.0，与自研路径共用模数检查、新鲜随机输入、槽位、Graph 和清理。系统消融中的 `raw_cupqc_fixed` / `raw_cupqc_tls` 采用单 Eager 槽、固定 16 请求或 250 µs 等待，串行执行 GPU ML-KEM 与 CPU ECDHE/HKDF。Group B 在 128 并发完整握手中，加上 HyKEM 后同库吞吐为裸对照的 1.260×，p99 加速为 1.426×。该对照测量整套系统机制的贡献。 [V7 后端对比](results/v7_sm89_report.md) · [V8 系统消融](results/v8_sm89_report.md)
+- **独立全卸载分支。** `exp/gpu-full-offload` 的 `9b20f74` 同时把 X25519 与 ML-KEM-768 放入 GPU Graph 的两个分支。该分支的 Group A 闭合对照在 B=64、128 的 p50 和吞吐均领先同轮 CPU 和拆分 Graph，B≤32 时 CPU 占优。最高达标的开放到达档位均未实际使用全卸载 GPU，主线采用拆分卸载。 [全卸载二期报告与原始数据](https://github.com/pure-wei/hykem/blob/9b20f742f550fc087abb6ef5f29cd63fa24241de/results/exp_full_gpu_v2_sm89_report.md)
+
+## 安全与可信度
+
+| 门禁 | V8 sm_89 归档结果 |
+|---|---|
+| CUDA/cuPQC CTest | 13/13。覆盖三组 OpenSSL/liboqs 差分、冻结桶与 3/17/65 尾批、毒化输出、过期 generation、100 次新鲜 Graph 回放、槽位清理及完整 TLS。 [日志](results/v8_sm89_ctest.log) |
+| 调度器与 TLS 压力回归 | 20/20。 [日志](results/v8_sm89_stress_ctest.log) |
+| 正式 dudect | 12 个面板各 200,000 样本，Welch `max |t| = 2.938`，门槛为 4.5，无持续发散。 [JSON](results/v8_dudect_sm89.json) · [CSV](results/v8_dudect_sm89.csv) |
+| 静态 PTX/SASS | 24 个目标变体的 STACK、LOCAL、LDL/STL 均为零。16 个 V7 对照变体在同 Toolkit 下的 SASS 逐字节一致。 [sm_89 审计](results/v8_sm89_constant_time_audit.md) · [sm_120 编译审计](results/v8_sm120_compile_audit.md) |
+
+未检出统计显著时序差异不等于形式化侧信道证明。静态审计覆盖自研核与 cuPQC 开源适配层，闭源库内部和共租户侧信道在审计范围之外。归档环境为 WSL2 上的 RTX 4070 Ti SUPER。NCU 因 `ERR_NVGPUCTRPERM` 回退 CUDA Event。 [环境快照](results/v8_sm89_env.json) · [NCU 记录](results/v8_sm89_ncu.md)
+
+## 快速复现 sm_89
+
+使用支持 C++17 的主机编译器、CMake 3.22+、Ninja、Make、Perl、`taskset` 和 Python 3.11。V8 的 cuPQC 对照固定 CUDA Toolkit 12.8.1、OpenSSL 4.1.0、liboqs 0.16.0 和 cuPQC-PK 0.6.0。OpenSSL/liboqs 脚本校验源码归档哈希。SDK 解压到仓库外，`CUPQC_ROOT` 指向包含 `include/cupqc/pk.hpp` 和 `lib/libcupqc-pk.a` 的安装根。 [依赖脚本](scripts/build_dependencies.sh) · [NVIDIA SDK 下载](https://developer.nvidia.com/cupqc-download/) · [NVIDIA 系统要求](https://docs.nvidia.com/cuda/cupqc/overview/requirements.html)
+
+在仓库根目录任选一种 Python 环境。
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y build-essential cmake ninja-build pkg-config git perl curl numactl hwloc
-conda create --prefix "$PWD/.conda/hykem" python=3.11 pip -y
+# 使用已有的 Conda 环境，首次创建可运行
+# conda create --prefix "$PWD/.conda/hykem" python=3.11 pip -y
+source "$(conda info --base)/etc/profile.d/conda.sh"
 conda activate "$PWD/.conda/hykem"
+
+# 或使用 Python 3.11 的 venv
+# python3.11 -m venv .venv_hykem
+# source .venv_hykem/bin/activate
+
 python -m pip install -r requirements.txt
-bash scripts/build_dependencies.sh
+```
+
+使用 `lscpu -e=CPU,CORE,SOCKET,ONLINE` 核对四个不同物理核。归档主实验固定 `0,2,4,6`，两核消融使用 `0,2`。若编号不同，在同一实验的所有处理组使用相同的物理核集合。 [闭合批量配置](configs/bench_v1.conf) · [开放到达配置](configs/bench_open_loop.conf)
+
+```bash
+export CUDA_ROOT=/path/to/cuda-12.8.1
+export CUPQC_ROOT=/path/to/cupqc-sdk-0.6.0-x86_64
+export PATH="$CUDA_ROOT/bin:$PATH"
+
+bash scripts/build_dependencies.sh all
 OPENSSL="$PWD/third_party/install/openssl/bin/openssl" bash scripts/gen_test_certs.sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE="$(command -v python)"
-cmake --build build --parallel
+cmake -S . -B build-ae-sm89 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CUDA_COMPILER="$CUDA_ROOT/bin/nvcc" -DCMAKE_CUDA_ARCHITECTURES=89 \
+  -DPython3_EXECUTABLE="$(command -v python)" \
+  -DHYKEM_TEST_CUDA=ON -DHYKEM_HAVE_CUPQC=ON -DCUPQC_ROOT="$CUPQC_ROOT"
+cmake --build build-ae-sm89 --parallel
+taskset -c 0,2,4,6 ctest --test-dir build-ae-sm89 --output-on-failure
+
+python scripts/run_arch_suite.py --arch sm_89 --cpus 0,2,4,6 --bootstrap \
+  --cuda-compiler "$CUDA_ROOT/bin/nvcc" --cupqc-root "$CUPQC_ROOT" \
+  --output-dir results/ae_sm89 --cost-dir results/ae_sm89/models
 ```
 
-没有 Conda 时，可用 `python3 -m venv .venv_hykem` 和 `source .venv_hykem/bin/activate`。依赖脚本校验源码归档 SHA-256 并本地编译 OpenSSL 4.1.0 和 liboqs 0.16.0。CMake 优先探测 `third_party/install/`，也接受 `-DOPENSSL_ROOT_DIR=/path/to/openssl` 和 `-Dliboqs_DIR=/path/to/lib/cmake/liboqs`。默认 liboqs 构建启用 `OQS_DIST_BUILD`，并使用自身的密码原语实现。 [OpenSSL 发布列表](https://openssl-library.org/source/) · [liboqs 0.16.0](https://github.com/open-quantum-safe/liboqs/releases/tag/0.16.0)
+一键套件重跑门禁、正式 dudect、三组代价校准、闭合批量、开放到达、完整 TLS、cuPQC 对照、多流与 RTT 实验，并生成图表。默认尝试 NCU 并记录计数器不可用的原因。可用 `--skip-ncu` 仅采 CUDA Event。CPU-only 构建使用 `-DHYKEM_ENABLE_CUDA=OFF`。无 cuPQC 的 CUDA 构建使用 `-DHYKEM_HAVE_CUPQC=OFF -DCUPQC_ROOT=`，可运行自研后端与生成 Fig 1–4。 [运行器](scripts/run_arch_suite.py) · [原始 V8 命令](results/v8_sm89_runs.log)
 
-只构建 CPU 与 TLS 时使用 `-DHYKEM_ENABLE_CUDA=OFF`。CUDA 构建可用 `-DCMAKE_CUDA_ARCHITECTURES=89` 等参数明确目标 GPU 架构。有兼容 SDK 时设置 `CUPQC_ROOT` 为 cuPQC 根目录，CMake 会寻找 `cupqc-pk_static` 并启用 `cupqc_async` 后端及兼容封装。cuPQC-PK 要求 CUDA Toolkit 12.8+，自研 CUDA 后端和传输基准可使用 CUDA 12.6。 [NVIDIA cuPQC 安装指南](https://docs.nvidia.com/cuda/cupqc/introduction/getting_started.html) · [cuPQC 系统要求](https://docs.nvidia.com/cuda/cupqc/overview/requirements.html)
+### RTX 5090 原生 Linux 入口
 
-## 测试与基准
+在目标机核对物理核，配置 NCU 权限后使用 `--arch sm_120 --require-ncu` 重新校准。归档已经验证 CUDA 12.8 的自研双架构 `89;120` 编译和 `sm_120` 静态审计。Fig 5–6 的 5090 实机对照需要支持 `sm_120` 且通过 CTest 的 cuPQC-PK SDK。本归档的 0.6.0 对照在 `sm_89` 实测。 [RTX 5090 迁移手册](docs/RTX5090_MIGRATION.md) · [NVIDIA SDK 架构要求](https://docs.nvidia.com/cuda/cupqc/overview/requirements.html)
+
+## 论文图表与原始数据
+
+Fig 1–4 使用 V6 三组归档，Fig 5–6 使用 V8 配对归档。每组提供矢量 PDF、PNG 和可引用的 LaTeX 表格，LaTeX 导言区使用 `booktabs`。 [绘图程序](scripts/generate_paper_figures.py) · [论文数据总表](results/PAPER_SUMMARY_SM89.md)
+
+| 图 | 内容 | 归档文件 | 直接输入 |
+|---|---|---|---|
+| 1 | 主机阶段及 GPU 四阶段耗时 | [PDF](results/figures_sm89/fig1_stage_breakdown.pdf) · [PNG](results/figures_sm89/fig1_stage_breakdown.png) · [TeX](results/figures_sm89/fig1_stage_breakdown.tex) | [闭合批量](results/v6_sm89_groups_overlap.csv) · [A Event](results/v6_sm89_group_a_ncu_events.csv) · [B Event](results/v6_sm89_group_b_ncu_events.csv) · [C Event](results/v6_sm89_group_c_ncu_events.csv) |
+| 2 | 闭合批量配对加速及 95% CI，叠加独立分支 | [PDF](results/figures_sm89/fig2_closed_speedup.pdf) · [PNG](results/figures_sm89/fig2_closed_speedup.png) · [TeX](results/figures_sm89/fig2_closed_speedup.tex) | [V6 闭合批量](results/v6_sm89_groups_overlap.csv) · [全卸载二期闭合批量](https://github.com/pure-wei/hykem/blob/9b20f742f550fc087abb6ef5f29cd63fa24241de/results/exp_full_gpu_v2_sm89_overlap.csv) |
+| 3 | 三种开放到达、SLA 与 B 组重校准 | [PDF](results/figures_sm89/fig3_open_loop.pdf) · [PNG](results/figures_sm89/fig3_open_loop.png) · [TeX](results/figures_sm89/fig3_open_loop.tex) | [V6 开放到达](results/v6_sm89_open_loop.csv) |
+| 4 | 三组完整 TLS，64/128/256 并发 | [PDF](results/figures_sm89/fig4_tls_handshakes.pdf) · [PNG](results/figures_sm89/fig4_tls_handshakes.png) · [TeX](results/figures_sm89/fig4_tls_handshakes.tex) | [V6 TLS](results/v6_sm89_tls_handshake.csv) |
+| 5 | Compact SoA 与 cuPQC 的 Event、资源与三方端到端 | [PDF](results/figures_sm89/fig5_cupqc_comparison.pdf) · [PNG](results/figures_sm89/fig5_cupqc_comparison.png) · [TeX](results/figures_sm89/fig5_cupqc_comparison.tex) | [Event/工作区](results/v8_sm89_cupqc_events.csv) · [闭合](results/v8_sm89_cupqc_overlap.csv) · [开放](results/v8_sm89_cupqc_open_loop.csv) · [TLS](results/v8_sm89_cupqc_tls.csv) · [多流](results/v8_sm89_gpu_colocation.csv) |
+| 6 | 裸 cuPQC 系统消融、多流与 0/1/10 ms RTT | [PDF](results/figures_sm89/fig6_system_stack_and_rtt.pdf) · [PNG](results/figures_sm89/fig6_system_stack_and_rtt.png) · [TeX](results/figures_sm89/fig6_system_stack_and_rtt.tex) | [四方开放](results/v8_sm89_system_open_loop.csv) · [四方 TLS](results/v8_sm89_system_tls.csv) · [多流](results/v8_sm89_gpu_colocation.csv) · [RTT](results/v8_sm89_tls_rtt.csv) |
+
+只重绘归档图表时，使用同一个新输出目录分别选择 V6 和 V8 输入。归档 Fig 2 通过 `--full-offload-csv` 叠加全卸载分支相对同轮 CPU 的加速比。 [绘图参数](scripts/generate_paper_figures.py)
 
 ```bash
-ctest --test-dir build --output-on-failure
-python -m pytest -q tests
-build/test_diff_backends --full
-python scripts/collect_env_snapshot.py --build-dir build
-python scripts/run_phase1_bench.py --build-dir build --quick
+git cat-file -e 9b20f74^{commit} || git fetch origin exp/gpu-full-offload
+mkdir -p results/ae_sm89
+git show 9b20f74:results/exp_full_gpu_v2_sm89_overlap.csv > results/ae_sm89/full_offload.csv
+python scripts/generate_paper_figures.py --arch sm_89 --revision v6 \
+  --results-dir results --out-dir results/ae_sm89/figures_sm89 \
+  --full-offload-csv results/ae_sm89/full_offload.csv
+python scripts/generate_paper_figures.py --arch sm_89 --revision v8 --v8-only \
+  --results-dir results --out-dir results/ae_sm89/figures_sm89
 ```
-
-证书脚本默认生成 ECDSA 本地测试 CA 和服务端证书，后续执行重用同一份证书。三个组使用同一套证书和 `TLS_AES_256_GCM_SHA384`。测试覆盖 RFC 份额顺序和长度、FIPS 203 已知答案、两密码库确定性差分、隐式拒绝、证书及主机名验证、TLS exporter 相等和双向应用数据。 [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)
-
-默认运行 `configs/bench_phase1.yaml` 中的完整网格，使用 `--quick` 缩小规模，两者均保留七轮交错配对。运行器按系统报告的物理核拓扑绑核，并将耗时指标及每次请求的样本写入所选目录。完整 hybrid 服务端包含新鲜 ECDHE 临时密钥和 ML-KEM 随机币、公钥解析与编码、共享秘密拼接及 HKDF。TLS 基准包含双方的完整内存 BIO 握手和证书验证。单原语输入在测量窗口前生成，`include_rng` 标记窗口内随机数成本。
-
-批量是工作线程每次领取的任务数。p50、p95、p99 和 50 ms 超时阈值使用请求开始执行后的服务时延。每请求 CPU 时间由工作线程的 CPU 时钟合计。配对加速比基于全部完成请求的吞吐，服务时延单独按 20 ms p99 上限和超时数评估。混合原型的 `T_k` 测量 HKDF-SHA384 Extract，原型的分项计时截至响应编码，临时对象析构与清零计入外层请求耗时。
-
-`openssl_generic` 与 `openssl_avx2` 通过 `OPENSSL_ia32cap` 固定能力配置，运行器校验并记录实际生效的掩码。`openssl_avx2` 表示保留 AVX2 所需指令及部分相关路径的能力配置。liboqs 独立参考使用其原生运行时分派。
-
-要在有设备访问权限的主机上运行 CUDA 传输基准和内存检查，可执行以下命令。
-
-```bash
-mkdir -p results/phase2_gpu
-build/bench_gpu_transfer > results/phase2_gpu/transfer.csv
-compute-sanitizer --tool memcheck --leak-check full --error-exitcode 1 build/bench_gpu_transfer --verify
-```
-
-CUDA CSV 分别记录 pageable 与 pinned 双槽缓冲的 H2D、空内核事件区间、D2H、墙钟时间、清零成本及显存与页锁定内存分配峰值。传输负载由各组客户端份额推导，使用等长回传和合成字节。`-DHYKEM_TEST_CUDA=ON` 将生命周期检查加入 CTest。同步 cuPQC 接口可用时，调用方负责在最后一次使用后清理接收的共享秘密。
-
-## 阶段一与阶段二运行
-
-本次使用 `.conda/hykem` 中的 Python 3.11，在 WSL2 的 AMD Ryzen 7 9700X 与 NVIDIA GeForce RTX 4070 Ti SUPER 上完成快速验证。CPU-only CTest 通过 4 项，CUDA 构建的 CTest 通过 5 项，另通过 100,000 例 OpenSSL/liboqs 差分测试。 [环境快照](results/env_snapshot.json)
-
-快速基准覆盖全部 3 组、1/2 个工作线程和批量 1/8。1,764 条运行记录全部满足配置的服务时延阈值，最大单轮 p99 为 3.72 ms，超时数为 0。下面是单线程、批量 1 的内存 BIO 握手结果，吞吐为七轮均值。 [阶段一汇总](results/phase1_baseline/summary.md) · [置信区间](results/phase1_baseline/confidence_intervals.json) · [分项耗时图](results/phase1_baseline/stage_breakdown.png)
-
-| 组 | OpenSSL 通用（次/秒） | OpenSSL AVX2 配置（次/秒） |
-|---|---:|---:|
-| `X25519MLKEM768` | 2,114 | 2,306 |
-| `SecP256r1MLKEM768` | 2,213 | 2,351 |
-| `SecP384r1MLKEM1024` | 470 | 486 |
-
-完整混合服务端的 OpenSSL 配对吞吐比介于 0.980× 至 1.102×，12 个配置中有 2 个的 95% 置信区间下界大于 1。完整 ML-KEM 交换的 OpenSSL 配对结果未观察到稳定正加速。OpenSSL 4.1.0 的 x86 ML-KEM 没有专用 AVX2 路径，liboqs 0.16.0 的 x86 多版本构建另行提供 AVX2 分派参考。 [OpenSSL 4.1.0 ML-KEM 构建配置](https://github.com/openssl/openssl/blob/openssl-4.1.0/crypto/ml_kem/build.info) · [liboqs 0.16.0 ML-KEM 分派](https://github.com/open-quantum-safe/liboqs/blob/0.16.0/src/kem/ml_kem/kem_ml_kem_768.c)
-
-CUDA 归档含 36 个配置，生命周期测试读回并验证了主机和设备缓冲的清零。当前 WSL2 的 Compute Sanitizer 无法初始化 WDDM 调试接口，cuPQC SDK 在本机缺失。原生 Linux 性能复测、CUDA 内存检查与 cuPQC 封装接口验证仍需相应环境。 [阶段二传输记录](results/phase2_gpu/transfer.csv)
-
-## Group A V1 同批重叠
-
-```bash
-cmake -S . -B build-v1 -DCMAKE_CUDA_ARCHITECTURES=89 -DHYKEM_TEST_CUDA=ON
-cmake --build build-v1 --parallel
-ctest --test-dir build-v1 --output-on-failure
-cpus=$(awk '$1 == "cpu_affinity" {print $2}' configs/bench_v1.conf)
-taskset -c "$cpus" build-v1/bench_hybrid_overlap --output results/overlap.csv
-python3 scripts/profile_ncu.py --bench build-v1/bench_hybrid_overlap \
-    --batch 16 --batch 64 --batch 128 --output results/ncu.md
-```
-
-`cuda_baseline` 是默认 GPU 实现。使用兼容的 CUDA Toolkit 和 `-DCUPQC_ROOT=/path/to/sdk` 构建后，可以选用 `--backend cupqc_async`，或用 `--compare cupqc_async` 在同轮比较两种实现。RTX 5090 构建使用支持 Blackwell 的 CUDA Toolkit 和 `-DCMAKE_CUDA_ARCHITECTURES=120`。CPU 绑核配置见 [bench_v1.conf](configs/bench_v1.conf)。优化及复测流程见 [HyKEM kernel 优化技能](.agent/skills/hykem-kernel-opt/SKILL.md)，实测见 [sm_89 报告](results/v1_sm89_report.md)。
-
-## Group A V2
-
-```bash
-cmake -S . -B build-v2 -DCMAKE_CUDA_ARCHITECTURES=89 -DHYKEM_TEST_CUDA=ON
-cmake --build build-v2 --parallel
-ctest --test-dir build-v2 --output-on-failure
-taskset -c 0,2,4,6 build-v2/bench_hybrid_overlap --backend cuda_v2 \
-    --output results/v2_sm89_overlap.csv
-python3 scripts/profile_ncu.py --bench build-v2/bench_hybrid_overlap --backend cuda_v2 \
-    --batch 1 --batch 16 --batch 64 --batch 128 --events --output results/v2_sm89_ncu.md
-```
-
-`cuda_v2` 使用紧凑 SoA、warp Keccak、融合采样和 shared-memory NTT。V1 对照仍可以通过 `--backend cuda_baseline` 运行。将 `--compare cuda_v2` 加到 V1 命令可在同轮对照。布局消融使用 `--backend cuda_v2_soa --compare cuda_v2_aosoa`。冻结矩阵、性能和诊断结果见 [V2 报告](results/v2_sm89_report.md) 与 [kernel ledger](results/kernel_ledger.md)。
-
-## Group A V3
-
-```bash
-cmake -S . -B build-v3 -DCMAKE_CUDA_ARCHITECTURES=89 -DHYKEM_TEST_CUDA=ON
-cmake --build build-v3 --parallel
-ctest --test-dir build-v3 --output-on-failure
-taskset -c 0,2,4,6 build-v3/bench_hybrid_overlap --backend cuda_v2 \
-    --output results/v3_sm89_overlap.csv
-python3 scripts/calibrate_v3_costs.py --arch sm_89 --input results/v3_sm89_overlap.csv \
-    --output configs/cost_model_sm89.yaml
-taskset -c 0,2,4,6 build-v3/bench_open_loop --output results/v3_sm89_open_loop.csv
-```
-
-开放到达使用 [bench_open_loop.conf](configs/bench_open_loop.conf) 控制速率、SLA 和调度参数。调用方可通过 `--model` 载入与 GPU 架构匹配的新代价表，也可通过 `--trace FILE` 导出逐请求计划到达、实收、派发和完成时间。Group A 多连接 BIO 可使用服务端异步 KEM Provider，调度器由同一协调线程推进。 [V3 报告](results/v3_sm89_report.md)
