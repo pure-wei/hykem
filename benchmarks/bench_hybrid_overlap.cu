@@ -109,6 +109,9 @@ struct Options {
     bool phase_events = false;
     std::string output;
     std::optional<unsigned> batch;
+    // Exploratory batch outside the frozen matrix. Only the sm_120 scaling
+    // probe sets it; when absent every standard guard below is unchanged.
+    std::optional<unsigned> probe_batch;
     Group group = Group::x25519_mlkem768;
     GpuImplementation implementation = GpuImplementation::cuda_baseline;
     std::optional<GpuImplementation> compare;
@@ -138,6 +141,7 @@ Options options(int argc, char** argv) {
             else if (flag == "--output") result.output = value;
             else if (flag == "--workers-config") result.workers_config = value;
             else if (flag == "--batch") result.batch = positive(value);
+            else if (flag == "--probe-batch") result.probe_batch = positive(value);
             else if (flag == "--group") result.group = parse_group(value);
             else if (flag == "--backend") backend = parse_backend(value);
             else if (flag == "--compare") result.compare = parse_backend(value);
@@ -563,11 +567,15 @@ int main(int argc, char** argv) {
                          "--compare BACKEND --verify --diagnose --profile --phase-events --workers-config FILE\n"
                          "         --graph-only (closed CPU/Graph routes) --compare-events (isolated GPU Graph pair)\n"
                          "         --workspace-comparison (isolated cuda_v2 / V7 layout / cuPQC across seven rounds)\n"
-                         "         --group X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024\n";
+                         "         --group X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024\n"
+                         "         --probe-batch N (exploratory: one batch outside the frozen matrix)\n";
             return 0;
         }
         const auto opts = options(argc, argv);
-        const auto config = load_config(opts.config);
+        auto config = load_config(opts.config);
+        // Exploratory probe keeps the frozen sampling parameters and host
+        // affinity, and measures a single batch size the matrix excludes.
+        if (opts.probe_batch) config.buckets = {*opts.probe_batch};
         // CTest checks end-to-end correctness independent of the host's performance CPU list.
         cpu_set_t available;
         if (sched_getaffinity(0, sizeof(available), &available) != 0) throw std::runtime_error("read CPU affinity");

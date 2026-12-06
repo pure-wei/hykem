@@ -143,6 +143,21 @@ def merge(sources, destination, expected_per_group, groups=None):
     return rows
 
 
+def concat_rows(sources, destination):
+    """Concatenate produced CSVs, requiring one identical, complete schema."""
+    rows = [row for source in sources if source.is_file() for row in read_rows(source)]
+    if not rows:
+        raise ValueError(f"no rows to write for {destination}")
+    fields = list(rows[0])
+    if any(list(row) != fields or None in row.values() for row in rows):
+        raise ValueError(f"incomplete rows or differing CSV schemas for {destination}")
+    with destination.open("w", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=fields, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+    return rows
+
+
 def cupqc_comparison(build, out, costs, tag, arch, cpus, certs, closed_config, open_config, frozen, env):
     pinned = ("taskset", "-c", cpus)
     python = (sys.executable, ROOT / "scripts" / "calibrate_v3_costs.py")
@@ -657,6 +672,10 @@ def main():
     parser.add_argument("--freeze-v4-sm89", action="store_true", help="preserve the V4 sm_89 cost tables and rate grids")
     parser.add_argument("--stress-rounds", type=int, default=20, help="repeat the scheduler and parallel TLS CTest")
     parser.add_argument("--v3-control-bench", type=Path, help="optional pre-V4 overlap binary for a same-host Group A control")
+    parser.add_argument("--probe-batches", default="",
+                        help="exploratory batch sizes outside the frozen matrix, e.g. 256")
+    parser.add_argument("--ncu-fallback", action="store_true",
+                        help="record unavailable counter tables as a warning instead of failing")
     args = parser.parse_args()
     sdk_root = args.cupqc_root or os.environ.get("CUPQC_ROOT") or os.environ.get("CUPQC_SDK_DIR")
     sdk_root = Path(sdk_root).expanduser().resolve() if sdk_root else None
@@ -717,6 +736,17 @@ def main():
         configure.extend(["-G", "Ninja"])
     configure.extend([f"-DCUPQC_ROOT={sdk_root or ''}", f"-DHYKEM_HAVE_CUPQC={'ON' if sdk_root else 'OFF'}"])
     run(*configure, log=out / f"{tag}_configure.log", env=env)
+    # A build directory that was configured with a different nvcc path can be
+    # re-detected and silently fall back to CMake's default architecture, which
+    # then JITs foreign PTX instead of running native code. Refuse that state.
+    cached = (build / "CMakeCache.txt").read_text()
+    match = re.search(r"^CMAKE_CUDA_ARCHITECTURES:[A-Z]+=(.+)$", cached, re.M)
+    resolved = match.group(1).strip() if match else ""
+    if resolved != cuda_archs:
+        raise RuntimeError(
+            f"CMake resolved CMAKE_CUDA_ARCHITECTURES to '{resolved}', expected '{cuda_archs}'. "
+            "Reconfigure a clean build directory; a stale one falls back to a default "
+            "architecture and JITs foreign PTX instead of native code.")
     run("cmake", "--build", build, "--parallel", args.jobs, log=out / f"{tag}_build.log", env=env)
     snapshot = [sys.executable, ROOT / "scripts" / "collect_env_snapshot.py",
                 "--build-dir", build, "--output", out / f"{tag}_env.json"]
@@ -759,6 +789,16 @@ def main():
                 run(sys.executable, ROOT / "scripts" / "calibrate_v3_costs.py",
                     "--arch", arch, "--group", group, "--input", overlap[key], "--output", models[key], env=env)
         closed = merge(overlap.values(), out / f"{tag}_groups_overlap.csv", 196)
+        probes = [int(item) for item in args.probe_batches.split(",") if item]
+        if probes:
+            probe_sources = []
+            for key, group in GROUPS.items():
+                for size in probes:
+                    probe = scratch / f"{tag}_group_{key}_probe_{size}.csv"
+                    run(*pinned, build / "bench_hybrid_overlap", "--group", group, "--backend", "cuda_v2",
+                        "--config", closed_config, "--probe-batch", str(size), "--output", probe, env=env)
+                    probe_sources.append(probe)
+            concat_rows(probe_sources, out / f"{tag}_probe_batches.csv")
         controls = []
         if args.v3_control_bench:
             control = out / f"{tag}_group_a_v3_control.csv"
@@ -781,6 +821,20 @@ def main():
             run(*pinned, build / "bench_tls_handshake", "--group", group, "--model", models[key],
                 "--certs", certs, "--cpus", cpus, "--output", tls[key], env=env)
         handshakes = merge(tls.values(), out / f"{tag}_tls_handshake.csv", 45)
+        if not sdk_root:
+            rtt_sources = []
+            for key in ("a", "b"):
+                produced = []
+                for rtt in (0, 1, 10):
+                    sample = scratch / f"{tag}_rtt_{key}_{rtt}.csv"
+                    run(*pinned, build / "bench_tls_handshake", "--group", GROUPS[key], "--model", models[key],
+                        "--certs", certs, "--cpus", cpus, "--concurrency", "128", "--rtt-ms", str(rtt),
+                        "--output", sample, env=env)
+                    produced.append(sample)
+                group_rtt = scratch / f"{tag}_rtt_{key}_all.csv"
+                concat_rows(produced, group_rtt)
+                rtt_sources.append(group_rtt)
+            concat_rows(rtt_sources, out / f"{tag}_tls_rtt.csv")
 
         if masks:
             budget_summary = core_budget_experiment(masks, budget_groups, arch, build, out, tag, overlap, arrivals,
@@ -801,6 +855,17 @@ def main():
                     raise
             if args.require_ncu and "| Kernel |" not in profiles[key].read_text():
                 counter_failures.append(group)
+        stage_event_rows = []
+        for key, group in GROUPS.items():
+            source = out / f"{tag}_group_{key}_ncu_events.csv"
+            if source.is_file():
+                stage_event_rows.extend({"group": group, **row} for row in read_rows(source))
+        if stage_event_rows:
+            destination = out / f"{tag}_stage_events.csv"
+            with destination.open("w", newline="") as file:
+                writer = csv.DictWriter(file, fieldnames=list(stage_event_rows[0]), lineterminator="\n")
+                writer.writeheader()
+                writer.writerows(stage_event_rows)
 
     timing = out / f"v8_dudect_{arch.replace('_', '')}.json"
     timing_csv = timing.with_suffix(".csv")
@@ -834,6 +899,16 @@ def main():
         "--revision", "v8", "--out-dir", figures, *overlay, env=env)
     append_timing_report(report, timing_result, timing_alarm, timing, audit, figures, budget_summary)
     print(report)
+    if counter_failures and args.ncu_fallback:
+        note = out / f"{tag}_ncu_fallback.md"
+        note.write_text(
+            "# Counter fallback\n\n"
+            "Nsight Compute could not expose hardware counters for: "
+            + ", ".join(counter_failures)
+            + ".\n\nEach per-group report keeps the CUDA Event stages and the recorded\n"
+            "`ERR_NVGPUCTRPERM` reason. See `scripts/profile_ncu.py`.\n")
+        print(f"warning: counters unavailable for {', '.join(counter_failures)}; see {note}")
+        counter_failures = []
     if timing_alarm or counter_failures:
         failures = (["see the formal timing gate results"] if timing_alarm else [])
         if counter_failures:

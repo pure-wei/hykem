@@ -1,0 +1,4397 @@
+{
+  "collected_at_utc": "2026-12-06T06:47:57.741109+00:00",
+  "cpu": {
+    "affinity_logical_cpus": [
+      0,
+      2,
+      4,
+      6
+    ],
+    "affinity_physical_core_count": 4,
+    "avx2": true,
+    "avx512ifma": true,
+    "flags": [
+      "3dnowprefetch",
+      "abm",
+      "acpi",
+      "adx",
+      "aes",
+      "amx_bf16",
+      "amx_int8",
+      "amx_tile",
+      "aperfmperf",
+      "apic",
+      "arat",
+      "arch_capabilities",
+      "arch_lbr",
+      "arch_perfmon",
+      "art",
+      "avx",
+      "avx2",
+      "avx512_bf16",
+      "avx512_bitalg",
+      "avx512_fp16",
+      "avx512_vbmi2",
+      "avx512_vnni",
+      "avx512_vpopcntdq",
+      "avx512bw",
+      "avx512cd",
+      "avx512dq",
+      "avx512f",
+      "avx512ifma",
+      "avx512vbmi",
+      "avx512vl",
+      "avx_vnni",
+      "bmi1",
+      "bmi2",
+      "bts",
+      "bus_lock_detect",
+      "cat_l2",
+      "cat_l3",
+      "cdp_l2",
+      "cdp_l3",
+      "cldemote",
+      "clflush",
+      "clflushopt",
+      "clwb",
+      "cmov",
+      "constant_tsc",
+      "cpuid",
+      "cpuid_fault",
+      "cqm",
+      "cqm_llc",
+      "cqm_mbm_local",
+      "cqm_mbm_total",
+      "cqm_occup_llc",
+      "cx16",
+      "cx8",
+      "dca",
+      "de",
+      "ds_cpl",
+      "dtes64",
+      "dtherm",
+      "dts",
+      "enqcmd",
+      "epb",
+      "ept",
+      "ept_ad",
+      "erms",
+      "est",
+      "f16c",
+      "flexpriority",
+      "flush_l1d",
+      "fma",
+      "fpu",
+      "fsgsbase",
+      "fsrm",
+      "fxsr",
+      "gfni",
+      "ht",
+      "ibpb",
+      "ibrs",
+      "ibrs_enhanced",
+      "ida",
+      "intel_ppin",
+      "intel_pt",
+      "invpcid",
+      "invpcid_single",
+      "la57",
+      "lahf_lm",
+      "lm",
+      "mba",
+      "mca",
+      "mce",
+      "md_clear",
+      "mmx",
+      "movbe",
+      "movdir64b",
+      "movdiri",
+      "msr",
+      "mtrr",
+      "nonstop_tsc",
+      "nopl",
+      "nx",
+      "ospke",
+      "pae",
+      "pat",
+      "pbe",
+      "pcid",
+      "pclmulqdq",
+      "pconfig",
+      "pdcm",
+      "pdpe1gb",
+      "pebs",
+      "pge",
+      "pku",
+      "pln",
+      "pni",
+      "popcnt",
+      "pse",
+      "pse36",
+      "pts",
+      "rdpid",
+      "rdrand",
+      "rdseed",
+      "rdt_a",
+      "rdtscp",
+      "rep_good",
+      "sdbg",
+      "sep",
+      "serialize",
+      "sha_ni",
+      "smap",
+      "smep",
+      "smx",
+      "split_lock_detect",
+      "ss",
+      "ssbd",
+      "sse",
+      "sse2",
+      "sse4_1",
+      "sse4_2",
+      "ssse3",
+      "stibp",
+      "syscall",
+      "tm",
+      "tm2",
+      "tme",
+      "tpr_shadow",
+      "tsc",
+      "tsc_adjust",
+      "tsc_deadline_timer",
+      "tsc_known_freq",
+      "tsxldtrk",
+      "umip",
+      "vaes",
+      "vme",
+      "vmx",
+      "vnmi",
+      "vpclmulqdq",
+      "vpid",
+      "waitpkg",
+      "wbnoinvd",
+      "x2apic",
+      "xgetbv1",
+      "xsave",
+      "xsavec",
+      "xsaveopt",
+      "xsaves",
+      "xtopology",
+      "xtpr"
+    ],
+    "frequency_control": {
+      "amd_pstate": null,
+      "boost": "1",
+      "intel_no_turbo": null,
+      "intel_pstate": null,
+      "policies": {
+        "policy0": {
+          "affected_cpus": "0",
+          "energy_performance_preference": null,
+          "related_cpus": "0",
+          "scaling_cur_freq": "3200001",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy1": {
+          "affected_cpus": "1",
+          "energy_performance_preference": null,
+          "related_cpus": "1",
+          "scaling_cur_freq": "3200000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy10": {
+          "affected_cpus": "10",
+          "energy_performance_preference": null,
+          "related_cpus": "10",
+          "scaling_cur_freq": "1400000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy100": {
+          "affected_cpus": "100",
+          "energy_performance_preference": null,
+          "related_cpus": "100",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy101": {
+          "affected_cpus": "101",
+          "energy_performance_preference": null,
+          "related_cpus": "101",
+          "scaling_cur_freq": "800943",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy102": {
+          "affected_cpus": "102",
+          "energy_performance_preference": null,
+          "related_cpus": "102",
+          "scaling_cur_freq": "800661",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy103": {
+          "affected_cpus": "103",
+          "energy_performance_preference": null,
+          "related_cpus": "103",
+          "scaling_cur_freq": "3200000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy104": {
+          "affected_cpus": "104",
+          "energy_performance_preference": null,
+          "related_cpus": "104",
+          "scaling_cur_freq": "3200000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy105": {
+          "affected_cpus": "105",
+          "energy_performance_preference": null,
+          "related_cpus": "105",
+          "scaling_cur_freq": "3200000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy106": {
+          "affected_cpus": "106",
+          "energy_performance_preference": null,
+          "related_cpus": "106",
+          "scaling_cur_freq": "800003",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy107": {
+          "affected_cpus": "107",
+          "energy_performance_preference": null,
+          "related_cpus": "107",
+          "scaling_cur_freq": "800599",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy108": {
+          "affected_cpus": "108",
+          "energy_performance_preference": null,
+          "related_cpus": "108",
+          "scaling_cur_freq": "803809",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy109": {
+          "affected_cpus": "109",
+          "energy_performance_preference": null,
+          "related_cpus": "109",
+          "scaling_cur_freq": "801990",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy11": {
+          "affected_cpus": "11",
+          "energy_performance_preference": null,
+          "related_cpus": "11",
+          "scaling_cur_freq": "3200000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy110": {
+          "affected_cpus": "110",
+          "energy_performance_preference": null,
+          "related_cpus": "110",
+          "scaling_cur_freq": "876254",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy111": {
+          "affected_cpus": "111",
+          "energy_performance_preference": null,
+          "related_cpus": "111",
+          "scaling_cur_freq": "801606",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy112": {
+          "affected_cpus": "112",
+          "energy_performance_preference": null,
+          "related_cpus": "112",
+          "scaling_cur_freq": "803764",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy113": {
+          "affected_cpus": "113",
+          "energy_performance_preference": null,
+          "related_cpus": "113",
+          "scaling_cur_freq": "799941",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy114": {
+          "affected_cpus": "114",
+          "energy_performance_preference": null,
+          "related_cpus": "114",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy115": {
+          "affected_cpus": "115",
+          "energy_performance_preference": null,
+          "related_cpus": "115",
+          "scaling_cur_freq": "3221476",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy116": {
+          "affected_cpus": "116",
+          "energy_performance_preference": null,
+          "related_cpus": "116",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy117": {
+          "affected_cpus": "117",
+          "energy_performance_preference": null,
+          "related_cpus": "117",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy118": {
+          "affected_cpus": "118",
+          "energy_performance_preference": null,
+          "related_cpus": "118",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy119": {
+          "affected_cpus": "119",
+          "energy_performance_preference": null,
+          "related_cpus": "119",
+          "scaling_cur_freq": "800242",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy12": {
+          "affected_cpus": "12",
+          "energy_performance_preference": null,
+          "related_cpus": "12",
+          "scaling_cur_freq": "1400436",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy120": {
+          "affected_cpus": "120",
+          "energy_performance_preference": null,
+          "related_cpus": "120",
+          "scaling_cur_freq": "1405303",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy121": {
+          "affected_cpus": "121",
+          "energy_performance_preference": null,
+          "related_cpus": "121",
+          "scaling_cur_freq": "800120",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy122": {
+          "affected_cpus": "122",
+          "energy_performance_preference": null,
+          "related_cpus": "122",
+          "scaling_cur_freq": "801646",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy123": {
+          "affected_cpus": "123",
+          "energy_performance_preference": null,
+          "related_cpus": "123",
+          "scaling_cur_freq": "801805",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy124": {
+          "affected_cpus": "124",
+          "energy_performance_preference": null,
+          "related_cpus": "124",
+          "scaling_cur_freq": "801937",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy125": {
+          "affected_cpus": "125",
+          "energy_performance_preference": null,
+          "related_cpus": "125",
+          "scaling_cur_freq": "798862",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy126": {
+          "affected_cpus": "126",
+          "energy_performance_preference": null,
+          "related_cpus": "126",
+          "scaling_cur_freq": "799924",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy127": {
+          "affected_cpus": "127",
+          "energy_performance_preference": null,
+          "related_cpus": "127",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy128": {
+          "affected_cpus": "128",
+          "energy_performance_preference": null,
+          "related_cpus": "128",
+          "scaling_cur_freq": "803100",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy129": {
+          "affected_cpus": "129",
+          "energy_performance_preference": null,
+          "related_cpus": "129",
+          "scaling_cur_freq": "803628",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy13": {
+          "affected_cpus": "13",
+          "energy_performance_preference": null,
+          "related_cpus": "13",
+          "scaling_cur_freq": "800604",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy130": {
+          "affected_cpus": "130",
+          "energy_performance_preference": null,
+          "related_cpus": "130",
+          "scaling_cur_freq": "795571",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy131": {
+          "affected_cpus": "131",
+          "energy_performance_preference": null,
+          "related_cpus": "131",
+          "scaling_cur_freq": "799946",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy132": {
+          "affected_cpus": "132",
+          "energy_performance_preference": null,
+          "related_cpus": "132",
+          "scaling_cur_freq": "800098",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy133": {
+          "affected_cpus": "133",
+          "energy_performance_preference": null,
+          "related_cpus": "133",
+          "scaling_cur_freq": "800109",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy134": {
+          "affected_cpus": "134",
+          "energy_performance_preference": null,
+          "related_cpus": "134",
+          "scaling_cur_freq": "803809",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy135": {
+          "affected_cpus": "135",
+          "energy_performance_preference": null,
+          "related_cpus": "135",
+          "scaling_cur_freq": "803258",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy136": {
+          "affected_cpus": "136",
+          "energy_performance_preference": null,
+          "related_cpus": "136",
+          "scaling_cur_freq": "800059",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy137": {
+          "affected_cpus": "137",
+          "energy_performance_preference": null,
+          "related_cpus": "137",
+          "scaling_cur_freq": "800041",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy138": {
+          "affected_cpus": "138",
+          "energy_performance_preference": null,
+          "related_cpus": "138",
+          "scaling_cur_freq": "801777",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy139": {
+          "affected_cpus": "139",
+          "energy_performance_preference": null,
+          "related_cpus": "139",
+          "scaling_cur_freq": "800001",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy14": {
+          "affected_cpus": "14",
+          "energy_performance_preference": null,
+          "related_cpus": "14",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy140": {
+          "affected_cpus": "140",
+          "energy_performance_preference": null,
+          "related_cpus": "140",
+          "scaling_cur_freq": "803703",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy141": {
+          "affected_cpus": "141",
+          "energy_performance_preference": null,
+          "related_cpus": "141",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy142": {
+          "affected_cpus": "142",
+          "energy_performance_preference": null,
+          "related_cpus": "142",
+          "scaling_cur_freq": "803950",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy143": {
+          "affected_cpus": "143",
+          "energy_performance_preference": null,
+          "related_cpus": "143",
+          "scaling_cur_freq": "1900000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy144": {
+          "affected_cpus": "144",
+          "energy_performance_preference": null,
+          "related_cpus": "144",
+          "scaling_cur_freq": "803485",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy145": {
+          "affected_cpus": "145",
+          "energy_performance_preference": null,
+          "related_cpus": "145",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy146": {
+          "affected_cpus": "146",
+          "energy_performance_preference": null,
+          "related_cpus": "146",
+          "scaling_cur_freq": "801927",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy147": {
+          "affected_cpus": "147",
+          "energy_performance_preference": null,
+          "related_cpus": "147",
+          "scaling_cur_freq": "801869",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy148": {
+          "affected_cpus": "148",
+          "energy_performance_preference": null,
+          "related_cpus": "148",
+          "scaling_cur_freq": "803478",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy149": {
+          "affected_cpus": "149",
+          "energy_performance_preference": null,
+          "related_cpus": "149",
+          "scaling_cur_freq": "3200000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy15": {
+          "affected_cpus": "15",
+          "energy_performance_preference": null,
+          "related_cpus": "15",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy150": {
+          "affected_cpus": "150",
+          "energy_performance_preference": null,
+          "related_cpus": "150",
+          "scaling_cur_freq": "801909",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy151": {
+          "affected_cpus": "151",
+          "energy_performance_preference": null,
+          "related_cpus": "151",
+          "scaling_cur_freq": "800047",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy152": {
+          "affected_cpus": "152",
+          "energy_performance_preference": null,
+          "related_cpus": "152",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy153": {
+          "affected_cpus": "153",
+          "energy_performance_preference": null,
+          "related_cpus": "153",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy154": {
+          "affected_cpus": "154",
+          "energy_performance_preference": null,
+          "related_cpus": "154",
+          "scaling_cur_freq": "803470",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy155": {
+          "affected_cpus": "155",
+          "energy_performance_preference": null,
+          "related_cpus": "155",
+          "scaling_cur_freq": "800045",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy156": {
+          "affected_cpus": "156",
+          "energy_performance_preference": null,
+          "related_cpus": "156",
+          "scaling_cur_freq": "799997",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy157": {
+          "affected_cpus": "157",
+          "energy_performance_preference": null,
+          "related_cpus": "157",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy158": {
+          "affected_cpus": "158",
+          "energy_performance_preference": null,
+          "related_cpus": "158",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy159": {
+          "affected_cpus": "159",
+          "energy_performance_preference": null,
+          "related_cpus": "159",
+          "scaling_cur_freq": "802395",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy16": {
+          "affected_cpus": "16",
+          "energy_performance_preference": null,
+          "related_cpus": "16",
+          "scaling_cur_freq": "802067",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy160": {
+          "affected_cpus": "160",
+          "energy_performance_preference": null,
+          "related_cpus": "160",
+          "scaling_cur_freq": "801677",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy161": {
+          "affected_cpus": "161",
+          "energy_performance_preference": null,
+          "related_cpus": "161",
+          "scaling_cur_freq": "802952",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy162": {
+          "affected_cpus": "162",
+          "energy_performance_preference": null,
+          "related_cpus": "162",
+          "scaling_cur_freq": "798312",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy163": {
+          "affected_cpus": "163",
+          "energy_performance_preference": null,
+          "related_cpus": "163",
+          "scaling_cur_freq": "798591",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy164": {
+          "affected_cpus": "164",
+          "energy_performance_preference": null,
+          "related_cpus": "164",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy165": {
+          "affected_cpus": "165",
+          "energy_performance_preference": null,
+          "related_cpus": "165",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy166": {
+          "affected_cpus": "166",
+          "energy_performance_preference": null,
+          "related_cpus": "166",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy167": {
+          "affected_cpus": "167",
+          "energy_performance_preference": null,
+          "related_cpus": "167",
+          "scaling_cur_freq": "3102187",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy168": {
+          "affected_cpus": "168",
+          "energy_performance_preference": null,
+          "related_cpus": "168",
+          "scaling_cur_freq": "799997",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy169": {
+          "affected_cpus": "169",
+          "energy_performance_preference": null,
+          "related_cpus": "169",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy17": {
+          "affected_cpus": "17",
+          "energy_performance_preference": null,
+          "related_cpus": "17",
+          "scaling_cur_freq": "801677",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy170": {
+          "affected_cpus": "170",
+          "energy_performance_preference": null,
+          "related_cpus": "170",
+          "scaling_cur_freq": "801584",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy171": {
+          "affected_cpus": "171",
+          "energy_performance_preference": null,
+          "related_cpus": "171",
+          "scaling_cur_freq": "3191815",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy172": {
+          "affected_cpus": "172",
+          "energy_performance_preference": null,
+          "related_cpus": "172",
+          "scaling_cur_freq": "800033",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy173": {
+          "affected_cpus": "173",
+          "energy_performance_preference": null,
+          "related_cpus": "173",
+          "scaling_cur_freq": "798487",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy174": {
+          "affected_cpus": "174",
+          "energy_performance_preference": null,
+          "related_cpus": "174",
+          "scaling_cur_freq": "799890",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy175": {
+          "affected_cpus": "175",
+          "energy_performance_preference": null,
+          "related_cpus": "175",
+          "scaling_cur_freq": "3212698",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy176": {
+          "affected_cpus": "176",
+          "energy_performance_preference": null,
+          "related_cpus": "176",
+          "scaling_cur_freq": "3199689",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy177": {
+          "affected_cpus": "177",
+          "energy_performance_preference": null,
+          "related_cpus": "177",
+          "scaling_cur_freq": "800105",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy178": {
+          "affected_cpus": "178",
+          "energy_performance_preference": null,
+          "related_cpus": "178",
+          "scaling_cur_freq": "800002",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy179": {
+          "affected_cpus": "179",
+          "energy_performance_preference": null,
+          "related_cpus": "179",
+          "scaling_cur_freq": "800087",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy18": {
+          "affected_cpus": "18",
+          "energy_performance_preference": null,
+          "related_cpus": "18",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy180": {
+          "affected_cpus": "180",
+          "energy_performance_preference": null,
+          "related_cpus": "180",
+          "scaling_cur_freq": "801590",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy181": {
+          "affected_cpus": "181",
+          "energy_performance_preference": null,
+          "related_cpus": "181",
+          "scaling_cur_freq": "798452",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy182": {
+          "affected_cpus": "182",
+          "energy_performance_preference": null,
+          "related_cpus": "182",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy183": {
+          "affected_cpus": "183",
+          "energy_performance_preference": null,
+          "related_cpus": "183",
+          "scaling_cur_freq": "801446",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy184": {
+          "affected_cpus": "184",
+          "energy_performance_preference": null,
+          "related_cpus": "184",
+          "scaling_cur_freq": "801500",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy185": {
+          "affected_cpus": "185",
+          "energy_performance_preference": null,
+          "related_cpus": "185",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy186": {
+          "affected_cpus": "186",
+          "energy_performance_preference": null,
+          "related_cpus": "186",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy187": {
+          "affected_cpus": "187",
+          "energy_performance_preference": null,
+          "related_cpus": "187",
+          "scaling_cur_freq": "798874",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy188": {
+          "affected_cpus": "188",
+          "energy_performance_preference": null,
+          "related_cpus": "188",
+          "scaling_cur_freq": "3210389",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy189": {
+          "affected_cpus": "189",
+          "energy_performance_preference": null,
+          "related_cpus": "189",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy19": {
+          "affected_cpus": "19",
+          "energy_performance_preference": null,
+          "related_cpus": "19",
+          "scaling_cur_freq": "798493",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy190": {
+          "affected_cpus": "190",
+          "energy_performance_preference": null,
+          "related_cpus": "190",
+          "scaling_cur_freq": "801518",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy191": {
+          "affected_cpus": "191",
+          "energy_performance_preference": null,
+          "related_cpus": "191",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy192": {
+          "affected_cpus": "192",
+          "energy_performance_preference": null,
+          "related_cpus": "192",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy193": {
+          "affected_cpus": "193",
+          "energy_performance_preference": null,
+          "related_cpus": "193",
+          "scaling_cur_freq": "800118",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy194": {
+          "affected_cpus": "194",
+          "energy_performance_preference": null,
+          "related_cpus": "194",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy195": {
+          "affected_cpus": "195",
+          "energy_performance_preference": null,
+          "related_cpus": "195",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy196": {
+          "affected_cpus": "196",
+          "energy_performance_preference": null,
+          "related_cpus": "196",
+          "scaling_cur_freq": "799652",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy197": {
+          "affected_cpus": "197",
+          "energy_performance_preference": null,
+          "related_cpus": "197",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy198": {
+          "affected_cpus": "198",
+          "energy_performance_preference": null,
+          "related_cpus": "198",
+          "scaling_cur_freq": "800001",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy199": {
+          "affected_cpus": "199",
+          "energy_performance_preference": null,
+          "related_cpus": "199",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy2": {
+          "affected_cpus": "2",
+          "energy_performance_preference": null,
+          "related_cpus": "2",
+          "scaling_cur_freq": "800099",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy20": {
+          "affected_cpus": "20",
+          "energy_performance_preference": null,
+          "related_cpus": "20",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy200": {
+          "affected_cpus": "200",
+          "energy_performance_preference": null,
+          "related_cpus": "200",
+          "scaling_cur_freq": "799856",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy201": {
+          "affected_cpus": "201",
+          "energy_performance_preference": null,
+          "related_cpus": "201",
+          "scaling_cur_freq": "799990",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy202": {
+          "affected_cpus": "202",
+          "energy_performance_preference": null,
+          "related_cpus": "202",
+          "scaling_cur_freq": "1400345",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy203": {
+          "affected_cpus": "203",
+          "energy_performance_preference": null,
+          "related_cpus": "203",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy204": {
+          "affected_cpus": "204",
+          "energy_performance_preference": null,
+          "related_cpus": "204",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy205": {
+          "affected_cpus": "205",
+          "energy_performance_preference": null,
+          "related_cpus": "205",
+          "scaling_cur_freq": "799999",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy206": {
+          "affected_cpus": "206",
+          "energy_performance_preference": null,
+          "related_cpus": "206",
+          "scaling_cur_freq": "800173",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy207": {
+          "affected_cpus": "207",
+          "energy_performance_preference": null,
+          "related_cpus": "207",
+          "scaling_cur_freq": "800083",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy21": {
+          "affected_cpus": "21",
+          "energy_performance_preference": null,
+          "related_cpus": "21",
+          "scaling_cur_freq": "803100",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy22": {
+          "affected_cpus": "22",
+          "energy_performance_preference": null,
+          "related_cpus": "22",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy23": {
+          "affected_cpus": "23",
+          "energy_performance_preference": null,
+          "related_cpus": "23",
+          "scaling_cur_freq": "800080",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy24": {
+          "affected_cpus": "24",
+          "energy_performance_preference": null,
+          "related_cpus": "24",
+          "scaling_cur_freq": "803252",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy25": {
+          "affected_cpus": "25",
+          "energy_performance_preference": null,
+          "related_cpus": "25",
+          "scaling_cur_freq": "1400000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy26": {
+          "affected_cpus": "26",
+          "energy_performance_preference": null,
+          "related_cpus": "26",
+          "scaling_cur_freq": "799984",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy27": {
+          "affected_cpus": "27",
+          "energy_performance_preference": null,
+          "related_cpus": "27",
+          "scaling_cur_freq": "803931",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy28": {
+          "affected_cpus": "28",
+          "energy_performance_preference": null,
+          "related_cpus": "28",
+          "scaling_cur_freq": "1224242",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy29": {
+          "affected_cpus": "29",
+          "energy_performance_preference": null,
+          "related_cpus": "29",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy3": {
+          "affected_cpus": "3",
+          "energy_performance_preference": null,
+          "related_cpus": "3",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy30": {
+          "affected_cpus": "30",
+          "energy_performance_preference": null,
+          "related_cpus": "30",
+          "scaling_cur_freq": "801742",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy31": {
+          "affected_cpus": "31",
+          "energy_performance_preference": null,
+          "related_cpus": "31",
+          "scaling_cur_freq": "801495",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy32": {
+          "affected_cpus": "32",
+          "energy_performance_preference": null,
+          "related_cpus": "32",
+          "scaling_cur_freq": "798473",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy33": {
+          "affected_cpus": "33",
+          "energy_performance_preference": null,
+          "related_cpus": "33",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy34": {
+          "affected_cpus": "34",
+          "energy_performance_preference": null,
+          "related_cpus": "34",
+          "scaling_cur_freq": "823639",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy35": {
+          "affected_cpus": "35",
+          "energy_performance_preference": null,
+          "related_cpus": "35",
+          "scaling_cur_freq": "801663",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy36": {
+          "affected_cpus": "36",
+          "energy_performance_preference": null,
+          "related_cpus": "36",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy37": {
+          "affected_cpus": "37",
+          "energy_performance_preference": null,
+          "related_cpus": "37",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy38": {
+          "affected_cpus": "38",
+          "energy_performance_preference": null,
+          "related_cpus": "38",
+          "scaling_cur_freq": "799116",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy39": {
+          "affected_cpus": "39",
+          "energy_performance_preference": null,
+          "related_cpus": "39",
+          "scaling_cur_freq": "1273496",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy4": {
+          "affected_cpus": "4",
+          "energy_performance_preference": null,
+          "related_cpus": "4",
+          "scaling_cur_freq": "799692",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy40": {
+          "affected_cpus": "40",
+          "energy_performance_preference": null,
+          "related_cpus": "40",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy41": {
+          "affected_cpus": "41",
+          "energy_performance_preference": null,
+          "related_cpus": "41",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy42": {
+          "affected_cpus": "42",
+          "energy_performance_preference": null,
+          "related_cpus": "42",
+          "scaling_cur_freq": "1810404",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy43": {
+          "affected_cpus": "43",
+          "energy_performance_preference": null,
+          "related_cpus": "43",
+          "scaling_cur_freq": "805769",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy44": {
+          "affected_cpus": "44",
+          "energy_performance_preference": null,
+          "related_cpus": "44",
+          "scaling_cur_freq": "798589",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy45": {
+          "affected_cpus": "45",
+          "energy_performance_preference": null,
+          "related_cpus": "45",
+          "scaling_cur_freq": "3200000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy46": {
+          "affected_cpus": "46",
+          "energy_performance_preference": null,
+          "related_cpus": "46",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy47": {
+          "affected_cpus": "47",
+          "energy_performance_preference": null,
+          "related_cpus": "47",
+          "scaling_cur_freq": "803791",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy48": {
+          "affected_cpus": "48",
+          "energy_performance_preference": null,
+          "related_cpus": "48",
+          "scaling_cur_freq": "801663",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy49": {
+          "affected_cpus": "49",
+          "energy_performance_preference": null,
+          "related_cpus": "49",
+          "scaling_cur_freq": "800092",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy5": {
+          "affected_cpus": "5",
+          "energy_performance_preference": null,
+          "related_cpus": "5",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy50": {
+          "affected_cpus": "50",
+          "energy_performance_preference": null,
+          "related_cpus": "50",
+          "scaling_cur_freq": "803225",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy51": {
+          "affected_cpus": "51",
+          "energy_performance_preference": null,
+          "related_cpus": "51",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy52": {
+          "affected_cpus": "52",
+          "energy_performance_preference": null,
+          "related_cpus": "52",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy53": {
+          "affected_cpus": "53",
+          "energy_performance_preference": null,
+          "related_cpus": "53",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy54": {
+          "affected_cpus": "54",
+          "energy_performance_preference": null,
+          "related_cpus": "54",
+          "scaling_cur_freq": "798470",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy55": {
+          "affected_cpus": "55",
+          "energy_performance_preference": null,
+          "related_cpus": "55",
+          "scaling_cur_freq": "801486",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy56": {
+          "affected_cpus": "56",
+          "energy_performance_preference": null,
+          "related_cpus": "56",
+          "scaling_cur_freq": "798377",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy57": {
+          "affected_cpus": "57",
+          "energy_performance_preference": null,
+          "related_cpus": "57",
+          "scaling_cur_freq": "802831",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy58": {
+          "affected_cpus": "58",
+          "energy_performance_preference": null,
+          "related_cpus": "58",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy59": {
+          "affected_cpus": "59",
+          "energy_performance_preference": null,
+          "related_cpus": "59",
+          "scaling_cur_freq": "798446",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy6": {
+          "affected_cpus": "6",
+          "energy_performance_preference": null,
+          "related_cpus": "6",
+          "scaling_cur_freq": "800024",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy60": {
+          "affected_cpus": "60",
+          "energy_performance_preference": null,
+          "related_cpus": "60",
+          "scaling_cur_freq": "800001",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy61": {
+          "affected_cpus": "61",
+          "energy_performance_preference": null,
+          "related_cpus": "61",
+          "scaling_cur_freq": "800001",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy62": {
+          "affected_cpus": "62",
+          "energy_performance_preference": null,
+          "related_cpus": "62",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy63": {
+          "affected_cpus": "63",
+          "energy_performance_preference": null,
+          "related_cpus": "63",
+          "scaling_cur_freq": "3200000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy64": {
+          "affected_cpus": "64",
+          "energy_performance_preference": null,
+          "related_cpus": "64",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy65": {
+          "affected_cpus": "65",
+          "energy_performance_preference": null,
+          "related_cpus": "65",
+          "scaling_cur_freq": "801396",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy66": {
+          "affected_cpus": "66",
+          "energy_performance_preference": null,
+          "related_cpus": "66",
+          "scaling_cur_freq": "800980",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy67": {
+          "affected_cpus": "67",
+          "energy_performance_preference": null,
+          "related_cpus": "67",
+          "scaling_cur_freq": "3197780",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy68": {
+          "affected_cpus": "68",
+          "energy_performance_preference": null,
+          "related_cpus": "68",
+          "scaling_cur_freq": "801109",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy69": {
+          "affected_cpus": "69",
+          "energy_performance_preference": null,
+          "related_cpus": "69",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy7": {
+          "affected_cpus": "7",
+          "energy_performance_preference": null,
+          "related_cpus": "7",
+          "scaling_cur_freq": "1399834",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy70": {
+          "affected_cpus": "70",
+          "energy_performance_preference": null,
+          "related_cpus": "70",
+          "scaling_cur_freq": "799814",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy71": {
+          "affected_cpus": "71",
+          "energy_performance_preference": null,
+          "related_cpus": "71",
+          "scaling_cur_freq": "2002150",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy72": {
+          "affected_cpus": "72",
+          "energy_performance_preference": null,
+          "related_cpus": "72",
+          "scaling_cur_freq": "801358",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy73": {
+          "affected_cpus": "73",
+          "energy_performance_preference": null,
+          "related_cpus": "73",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy74": {
+          "affected_cpus": "74",
+          "energy_performance_preference": null,
+          "related_cpus": "74",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy75": {
+          "affected_cpus": "75",
+          "energy_performance_preference": null,
+          "related_cpus": "75",
+          "scaling_cur_freq": "801358",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy76": {
+          "affected_cpus": "76",
+          "energy_performance_preference": null,
+          "related_cpus": "76",
+          "scaling_cur_freq": "802925",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy77": {
+          "affected_cpus": "77",
+          "energy_performance_preference": null,
+          "related_cpus": "77",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy78": {
+          "affected_cpus": "78",
+          "energy_performance_preference": null,
+          "related_cpus": "78",
+          "scaling_cur_freq": "801225",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy79": {
+          "affected_cpus": "79",
+          "energy_performance_preference": null,
+          "related_cpus": "79",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy8": {
+          "affected_cpus": "8",
+          "energy_performance_preference": null,
+          "related_cpus": "8",
+          "scaling_cur_freq": "803368",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy80": {
+          "affected_cpus": "80",
+          "energy_performance_preference": null,
+          "related_cpus": "80",
+          "scaling_cur_freq": "802919",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy81": {
+          "affected_cpus": "81",
+          "energy_performance_preference": null,
+          "related_cpus": "81",
+          "scaling_cur_freq": "3200000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy82": {
+          "affected_cpus": "82",
+          "energy_performance_preference": null,
+          "related_cpus": "82",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy83": {
+          "affected_cpus": "83",
+          "energy_performance_preference": null,
+          "related_cpus": "83",
+          "scaling_cur_freq": "1402232",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy84": {
+          "affected_cpus": "84",
+          "energy_performance_preference": null,
+          "related_cpus": "84",
+          "scaling_cur_freq": "3195530",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy85": {
+          "affected_cpus": "85",
+          "energy_performance_preference": null,
+          "related_cpus": "85",
+          "scaling_cur_freq": "3200000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy86": {
+          "affected_cpus": "86",
+          "energy_performance_preference": null,
+          "related_cpus": "86",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy87": {
+          "affected_cpus": "87",
+          "energy_performance_preference": null,
+          "related_cpus": "87",
+          "scaling_cur_freq": "801017",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy88": {
+          "affected_cpus": "88",
+          "energy_performance_preference": null,
+          "related_cpus": "88",
+          "scaling_cur_freq": "798568",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy89": {
+          "affected_cpus": "89",
+          "energy_performance_preference": null,
+          "related_cpus": "89",
+          "scaling_cur_freq": "800002",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy9": {
+          "affected_cpus": "9",
+          "energy_performance_preference": null,
+          "related_cpus": "9",
+          "scaling_cur_freq": "801822",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy90": {
+          "affected_cpus": "90",
+          "energy_performance_preference": null,
+          "related_cpus": "90",
+          "scaling_cur_freq": "800002",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy91": {
+          "affected_cpus": "91",
+          "energy_performance_preference": null,
+          "related_cpus": "91",
+          "scaling_cur_freq": "3200000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy92": {
+          "affected_cpus": "92",
+          "energy_performance_preference": null,
+          "related_cpus": "92",
+          "scaling_cur_freq": "799959",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy93": {
+          "affected_cpus": "93",
+          "energy_performance_preference": null,
+          "related_cpus": "93",
+          "scaling_cur_freq": "801512",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy94": {
+          "affected_cpus": "94",
+          "energy_performance_preference": null,
+          "related_cpus": "94",
+          "scaling_cur_freq": "800970",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy95": {
+          "affected_cpus": "95",
+          "energy_performance_preference": null,
+          "related_cpus": "95",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy96": {
+          "affected_cpus": "96",
+          "energy_performance_preference": null,
+          "related_cpus": "96",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy97": {
+          "affected_cpus": "97",
+          "energy_performance_preference": null,
+          "related_cpus": "97",
+          "scaling_cur_freq": "800965",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy98": {
+          "affected_cpus": "98",
+          "energy_performance_preference": null,
+          "related_cpus": "98",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        },
+        "policy99": {
+          "affected_cpus": "99",
+          "energy_performance_preference": null,
+          "related_cpus": "99",
+          "scaling_cur_freq": "800000",
+          "scaling_driver": "acpi-cpufreq",
+          "scaling_governor": "schedutil",
+          "scaling_max_freq": "2101000",
+          "scaling_min_freq": "800000"
+        }
+      },
+      "policy_frequency_unit": "kHz"
+    },
+    "logical_cpu_count": 208,
+    "models": [
+      "Intel(R) Xeon(R) Platinum 8470Q"
+    ],
+    "physical_core_count": 104,
+    "topology": [
+      {
+        "core_id": "0",
+        "logical_cpu": 0,
+        "package_id": "0",
+        "reported_mhz": "3200.000",
+        "thread_siblings": "0,104"
+      },
+      {
+        "core_id": "1",
+        "logical_cpu": 1,
+        "package_id": "0",
+        "reported_mhz": "2177.820",
+        "thread_siblings": "1,105"
+      },
+      {
+        "core_id": "2",
+        "logical_cpu": 2,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "2,106"
+      },
+      {
+        "core_id": "3",
+        "logical_cpu": 3,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "3,107"
+      },
+      {
+        "core_id": "4",
+        "logical_cpu": 4,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "4,108"
+      },
+      {
+        "core_id": "5",
+        "logical_cpu": 5,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "5,109"
+      },
+      {
+        "core_id": "6",
+        "logical_cpu": 6,
+        "package_id": "0",
+        "reported_mhz": "1919.312",
+        "thread_siblings": "6,110"
+      },
+      {
+        "core_id": "7",
+        "logical_cpu": 7,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "7,111"
+      },
+      {
+        "core_id": "8",
+        "logical_cpu": 8,
+        "package_id": "0",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "8,112"
+      },
+      {
+        "core_id": "9",
+        "logical_cpu": 9,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "9,113"
+      },
+      {
+        "core_id": "10",
+        "logical_cpu": 10,
+        "package_id": "0",
+        "reported_mhz": "1400.000",
+        "thread_siblings": "10,114"
+      },
+      {
+        "core_id": "11",
+        "logical_cpu": 11,
+        "package_id": "0",
+        "reported_mhz": "3200.000",
+        "thread_siblings": "11,115"
+      },
+      {
+        "core_id": "12",
+        "logical_cpu": 12,
+        "package_id": "0",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "12,116"
+      },
+      {
+        "core_id": "13",
+        "logical_cpu": 13,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "13,117"
+      },
+      {
+        "core_id": "14",
+        "logical_cpu": 14,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "14,118"
+      },
+      {
+        "core_id": "15",
+        "logical_cpu": 15,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "15,119"
+      },
+      {
+        "core_id": "16",
+        "logical_cpu": 16,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "16,120"
+      },
+      {
+        "core_id": "17",
+        "logical_cpu": 17,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "17,121"
+      },
+      {
+        "core_id": "18",
+        "logical_cpu": 18,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "18,122"
+      },
+      {
+        "core_id": "19",
+        "logical_cpu": 19,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "19,123"
+      },
+      {
+        "core_id": "20",
+        "logical_cpu": 20,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "20,124"
+      },
+      {
+        "core_id": "21",
+        "logical_cpu": 21,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "21,125"
+      },
+      {
+        "core_id": "22",
+        "logical_cpu": 22,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "22,126"
+      },
+      {
+        "core_id": "23",
+        "logical_cpu": 23,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "23,127"
+      },
+      {
+        "core_id": "24",
+        "logical_cpu": 24,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "24,128"
+      },
+      {
+        "core_id": "25",
+        "logical_cpu": 25,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "25,129"
+      },
+      {
+        "core_id": "26",
+        "logical_cpu": 26,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "26,130"
+      },
+      {
+        "core_id": "27",
+        "logical_cpu": 27,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "27,131"
+      },
+      {
+        "core_id": "28",
+        "logical_cpu": 28,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "28,132"
+      },
+      {
+        "core_id": "29",
+        "logical_cpu": 29,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "29,133"
+      },
+      {
+        "core_id": "30",
+        "logical_cpu": 30,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "30,134"
+      },
+      {
+        "core_id": "31",
+        "logical_cpu": 31,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "31,135"
+      },
+      {
+        "core_id": "32",
+        "logical_cpu": 32,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "32,136"
+      },
+      {
+        "core_id": "33",
+        "logical_cpu": 33,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "33,137"
+      },
+      {
+        "core_id": "34",
+        "logical_cpu": 34,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "34,138"
+      },
+      {
+        "core_id": "35",
+        "logical_cpu": 35,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "35,139"
+      },
+      {
+        "core_id": "36",
+        "logical_cpu": 36,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "36,140"
+      },
+      {
+        "core_id": "37",
+        "logical_cpu": 37,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "37,141"
+      },
+      {
+        "core_id": "38",
+        "logical_cpu": 38,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "38,142"
+      },
+      {
+        "core_id": "39",
+        "logical_cpu": 39,
+        "package_id": "0",
+        "reported_mhz": "2000.000",
+        "thread_siblings": "39,143"
+      },
+      {
+        "core_id": "40",
+        "logical_cpu": 40,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "40,144"
+      },
+      {
+        "core_id": "41",
+        "logical_cpu": 41,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "41,145"
+      },
+      {
+        "core_id": "42",
+        "logical_cpu": 42,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "42,146"
+      },
+      {
+        "core_id": "43",
+        "logical_cpu": 43,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "43,147"
+      },
+      {
+        "core_id": "44",
+        "logical_cpu": 44,
+        "package_id": "0",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "44,148"
+      },
+      {
+        "core_id": "45",
+        "logical_cpu": 45,
+        "package_id": "0",
+        "reported_mhz": "3200.000",
+        "thread_siblings": "45,149"
+      },
+      {
+        "core_id": "46",
+        "logical_cpu": 46,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "46,150"
+      },
+      {
+        "core_id": "47",
+        "logical_cpu": 47,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "47,151"
+      },
+      {
+        "core_id": "48",
+        "logical_cpu": 48,
+        "package_id": "0",
+        "reported_mhz": "1800.000",
+        "thread_siblings": "48,152"
+      },
+      {
+        "core_id": "49",
+        "logical_cpu": 49,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "49,153"
+      },
+      {
+        "core_id": "50",
+        "logical_cpu": 50,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "50,154"
+      },
+      {
+        "core_id": "51",
+        "logical_cpu": 51,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "51,155"
+      },
+      {
+        "core_id": "0",
+        "logical_cpu": 52,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "52,156"
+      },
+      {
+        "core_id": "1",
+        "logical_cpu": 53,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "53,157"
+      },
+      {
+        "core_id": "2",
+        "logical_cpu": 54,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "54,158"
+      },
+      {
+        "core_id": "3",
+        "logical_cpu": 55,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "55,159"
+      },
+      {
+        "core_id": "4",
+        "logical_cpu": 56,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "56,160"
+      },
+      {
+        "core_id": "5",
+        "logical_cpu": 57,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "57,161"
+      },
+      {
+        "core_id": "6",
+        "logical_cpu": 58,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "58,162"
+      },
+      {
+        "core_id": "7",
+        "logical_cpu": 59,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "59,163"
+      },
+      {
+        "core_id": "8",
+        "logical_cpu": 60,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "60,164"
+      },
+      {
+        "core_id": "9",
+        "logical_cpu": 61,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "61,165"
+      },
+      {
+        "core_id": "10",
+        "logical_cpu": 62,
+        "package_id": "1",
+        "reported_mhz": "799.999",
+        "thread_siblings": "62,166"
+      },
+      {
+        "core_id": "11",
+        "logical_cpu": 63,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "63,167"
+      },
+      {
+        "core_id": "12",
+        "logical_cpu": 64,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "64,168"
+      },
+      {
+        "core_id": "13",
+        "logical_cpu": 65,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "65,169"
+      },
+      {
+        "core_id": "14",
+        "logical_cpu": 66,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "66,170"
+      },
+      {
+        "core_id": "15",
+        "logical_cpu": 67,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "67,171"
+      },
+      {
+        "core_id": "16",
+        "logical_cpu": 68,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "68,172"
+      },
+      {
+        "core_id": "17",
+        "logical_cpu": 69,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "69,173"
+      },
+      {
+        "core_id": "18",
+        "logical_cpu": 70,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "70,174"
+      },
+      {
+        "core_id": "19",
+        "logical_cpu": 71,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "71,175"
+      },
+      {
+        "core_id": "20",
+        "logical_cpu": 72,
+        "package_id": "1",
+        "reported_mhz": "3199.998",
+        "thread_siblings": "72,176"
+      },
+      {
+        "core_id": "21",
+        "logical_cpu": 73,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "73,177"
+      },
+      {
+        "core_id": "22",
+        "logical_cpu": 74,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "74,178"
+      },
+      {
+        "core_id": "23",
+        "logical_cpu": 75,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "75,179"
+      },
+      {
+        "core_id": "24",
+        "logical_cpu": 76,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "76,180"
+      },
+      {
+        "core_id": "25",
+        "logical_cpu": 77,
+        "package_id": "1",
+        "reported_mhz": "1100.000",
+        "thread_siblings": "77,181"
+      },
+      {
+        "core_id": "26",
+        "logical_cpu": 78,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "78,182"
+      },
+      {
+        "core_id": "27",
+        "logical_cpu": 79,
+        "package_id": "1",
+        "reported_mhz": "1400.000",
+        "thread_siblings": "79,183"
+      },
+      {
+        "core_id": "28",
+        "logical_cpu": 80,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "80,184"
+      },
+      {
+        "core_id": "29",
+        "logical_cpu": 81,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "81,185"
+      },
+      {
+        "core_id": "30",
+        "logical_cpu": 82,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "82,186"
+      },
+      {
+        "core_id": "31",
+        "logical_cpu": 83,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "83,187"
+      },
+      {
+        "core_id": "32",
+        "logical_cpu": 84,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "84,188"
+      },
+      {
+        "core_id": "33",
+        "logical_cpu": 85,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "85,189"
+      },
+      {
+        "core_id": "34",
+        "logical_cpu": 86,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "86,190"
+      },
+      {
+        "core_id": "35",
+        "logical_cpu": 87,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "87,191"
+      },
+      {
+        "core_id": "36",
+        "logical_cpu": 88,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "88,192"
+      },
+      {
+        "core_id": "37",
+        "logical_cpu": 89,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "89,193"
+      },
+      {
+        "core_id": "38",
+        "logical_cpu": 90,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "90,194"
+      },
+      {
+        "core_id": "39",
+        "logical_cpu": 91,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "91,195"
+      },
+      {
+        "core_id": "40",
+        "logical_cpu": 92,
+        "package_id": "1",
+        "reported_mhz": "1600.000",
+        "thread_siblings": "92,196"
+      },
+      {
+        "core_id": "41",
+        "logical_cpu": 93,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "93,197"
+      },
+      {
+        "core_id": "42",
+        "logical_cpu": 94,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "94,198"
+      },
+      {
+        "core_id": "43",
+        "logical_cpu": 95,
+        "package_id": "1",
+        "reported_mhz": "1400.000",
+        "thread_siblings": "95,199"
+      },
+      {
+        "core_id": "44",
+        "logical_cpu": 96,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "96,200"
+      },
+      {
+        "core_id": "45",
+        "logical_cpu": 97,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "97,201"
+      },
+      {
+        "core_id": "46",
+        "logical_cpu": 98,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "98,202"
+      },
+      {
+        "core_id": "47",
+        "logical_cpu": 99,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "99,203"
+      },
+      {
+        "core_id": "48",
+        "logical_cpu": 100,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "100,204"
+      },
+      {
+        "core_id": "49",
+        "logical_cpu": 101,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "101,205"
+      },
+      {
+        "core_id": "50",
+        "logical_cpu": 102,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "102,206"
+      },
+      {
+        "core_id": "51",
+        "logical_cpu": 103,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "103,207"
+      },
+      {
+        "core_id": "0",
+        "logical_cpu": 104,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "0,104"
+      },
+      {
+        "core_id": "1",
+        "logical_cpu": 105,
+        "package_id": "0",
+        "reported_mhz": "3200.000",
+        "thread_siblings": "1,105"
+      },
+      {
+        "core_id": "2",
+        "logical_cpu": 106,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "2,106"
+      },
+      {
+        "core_id": "3",
+        "logical_cpu": 107,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "3,107"
+      },
+      {
+        "core_id": "4",
+        "logical_cpu": 108,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "4,108"
+      },
+      {
+        "core_id": "5",
+        "logical_cpu": 109,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "5,109"
+      },
+      {
+        "core_id": "6",
+        "logical_cpu": 110,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "6,110"
+      },
+      {
+        "core_id": "7",
+        "logical_cpu": 111,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "7,111"
+      },
+      {
+        "core_id": "8",
+        "logical_cpu": 112,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "8,112"
+      },
+      {
+        "core_id": "9",
+        "logical_cpu": 113,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "9,113"
+      },
+      {
+        "core_id": "10",
+        "logical_cpu": 114,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "10,114"
+      },
+      {
+        "core_id": "11",
+        "logical_cpu": 115,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "11,115"
+      },
+      {
+        "core_id": "12",
+        "logical_cpu": 116,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "12,116"
+      },
+      {
+        "core_id": "13",
+        "logical_cpu": 117,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "13,117"
+      },
+      {
+        "core_id": "14",
+        "logical_cpu": 118,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "14,118"
+      },
+      {
+        "core_id": "15",
+        "logical_cpu": 119,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "15,119"
+      },
+      {
+        "core_id": "16",
+        "logical_cpu": 120,
+        "package_id": "0",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "16,120"
+      },
+      {
+        "core_id": "17",
+        "logical_cpu": 121,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "17,121"
+      },
+      {
+        "core_id": "18",
+        "logical_cpu": 122,
+        "package_id": "0",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "18,122"
+      },
+      {
+        "core_id": "19",
+        "logical_cpu": 123,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "19,123"
+      },
+      {
+        "core_id": "20",
+        "logical_cpu": 124,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "20,124"
+      },
+      {
+        "core_id": "21",
+        "logical_cpu": 125,
+        "package_id": "0",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "21,125"
+      },
+      {
+        "core_id": "22",
+        "logical_cpu": 126,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "22,126"
+      },
+      {
+        "core_id": "23",
+        "logical_cpu": 127,
+        "package_id": "0",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "23,127"
+      },
+      {
+        "core_id": "24",
+        "logical_cpu": 128,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "24,128"
+      },
+      {
+        "core_id": "25",
+        "logical_cpu": 129,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "25,129"
+      },
+      {
+        "core_id": "26",
+        "logical_cpu": 130,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "26,130"
+      },
+      {
+        "core_id": "27",
+        "logical_cpu": 131,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "27,131"
+      },
+      {
+        "core_id": "28",
+        "logical_cpu": 132,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "28,132"
+      },
+      {
+        "core_id": "29",
+        "logical_cpu": 133,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "29,133"
+      },
+      {
+        "core_id": "30",
+        "logical_cpu": 134,
+        "package_id": "0",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "30,134"
+      },
+      {
+        "core_id": "31",
+        "logical_cpu": 135,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "31,135"
+      },
+      {
+        "core_id": "32",
+        "logical_cpu": 136,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "32,136"
+      },
+      {
+        "core_id": "33",
+        "logical_cpu": 137,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "33,137"
+      },
+      {
+        "core_id": "34",
+        "logical_cpu": 138,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "34,138"
+      },
+      {
+        "core_id": "35",
+        "logical_cpu": 139,
+        "package_id": "0",
+        "reported_mhz": "950.231",
+        "thread_siblings": "35,139"
+      },
+      {
+        "core_id": "36",
+        "logical_cpu": 140,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "36,140"
+      },
+      {
+        "core_id": "37",
+        "logical_cpu": 141,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "37,141"
+      },
+      {
+        "core_id": "38",
+        "logical_cpu": 142,
+        "package_id": "0",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "38,142"
+      },
+      {
+        "core_id": "39",
+        "logical_cpu": 143,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "39,143"
+      },
+      {
+        "core_id": "40",
+        "logical_cpu": 144,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "40,144"
+      },
+      {
+        "core_id": "41",
+        "logical_cpu": 145,
+        "package_id": "0",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "41,145"
+      },
+      {
+        "core_id": "42",
+        "logical_cpu": 146,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "42,146"
+      },
+      {
+        "core_id": "43",
+        "logical_cpu": 147,
+        "package_id": "0",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "43,147"
+      },
+      {
+        "core_id": "44",
+        "logical_cpu": 148,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "44,148"
+      },
+      {
+        "core_id": "45",
+        "logical_cpu": 149,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "45,149"
+      },
+      {
+        "core_id": "46",
+        "logical_cpu": 150,
+        "package_id": "0",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "46,150"
+      },
+      {
+        "core_id": "47",
+        "logical_cpu": 151,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "47,151"
+      },
+      {
+        "core_id": "48",
+        "logical_cpu": 152,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "48,152"
+      },
+      {
+        "core_id": "49",
+        "logical_cpu": 153,
+        "package_id": "0",
+        "reported_mhz": "800.000",
+        "thread_siblings": "49,153"
+      },
+      {
+        "core_id": "50",
+        "logical_cpu": 154,
+        "package_id": "0",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "50,154"
+      },
+      {
+        "core_id": "51",
+        "logical_cpu": 155,
+        "package_id": "0",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "51,155"
+      },
+      {
+        "core_id": "0",
+        "logical_cpu": 156,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "52,156"
+      },
+      {
+        "core_id": "1",
+        "logical_cpu": 157,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "53,157"
+      },
+      {
+        "core_id": "2",
+        "logical_cpu": 158,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "54,158"
+      },
+      {
+        "core_id": "3",
+        "logical_cpu": 159,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "55,159"
+      },
+      {
+        "core_id": "4",
+        "logical_cpu": 160,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "56,160"
+      },
+      {
+        "core_id": "5",
+        "logical_cpu": 161,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "57,161"
+      },
+      {
+        "core_id": "6",
+        "logical_cpu": 162,
+        "package_id": "1",
+        "reported_mhz": "799.999",
+        "thread_siblings": "58,162"
+      },
+      {
+        "core_id": "7",
+        "logical_cpu": 163,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "59,163"
+      },
+      {
+        "core_id": "8",
+        "logical_cpu": 164,
+        "package_id": "1",
+        "reported_mhz": "1800.000",
+        "thread_siblings": "60,164"
+      },
+      {
+        "core_id": "9",
+        "logical_cpu": 165,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "61,165"
+      },
+      {
+        "core_id": "10",
+        "logical_cpu": 166,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "62,166"
+      },
+      {
+        "core_id": "11",
+        "logical_cpu": 167,
+        "package_id": "1",
+        "reported_mhz": "1100.000",
+        "thread_siblings": "63,167"
+      },
+      {
+        "core_id": "12",
+        "logical_cpu": 168,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "64,168"
+      },
+      {
+        "core_id": "13",
+        "logical_cpu": 169,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "65,169"
+      },
+      {
+        "core_id": "14",
+        "logical_cpu": 170,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "66,170"
+      },
+      {
+        "core_id": "15",
+        "logical_cpu": 171,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "67,171"
+      },
+      {
+        "core_id": "16",
+        "logical_cpu": 172,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "68,172"
+      },
+      {
+        "core_id": "17",
+        "logical_cpu": 173,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "69,173"
+      },
+      {
+        "core_id": "18",
+        "logical_cpu": 174,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "70,174"
+      },
+      {
+        "core_id": "19",
+        "logical_cpu": 175,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "71,175"
+      },
+      {
+        "core_id": "20",
+        "logical_cpu": 176,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "72,176"
+      },
+      {
+        "core_id": "21",
+        "logical_cpu": 177,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "73,177"
+      },
+      {
+        "core_id": "22",
+        "logical_cpu": 178,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "74,178"
+      },
+      {
+        "core_id": "23",
+        "logical_cpu": 179,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "75,179"
+      },
+      {
+        "core_id": "24",
+        "logical_cpu": 180,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "76,180"
+      },
+      {
+        "core_id": "25",
+        "logical_cpu": 181,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "77,181"
+      },
+      {
+        "core_id": "26",
+        "logical_cpu": 182,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "78,182"
+      },
+      {
+        "core_id": "27",
+        "logical_cpu": 183,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "79,183"
+      },
+      {
+        "core_id": "28",
+        "logical_cpu": 184,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "80,184"
+      },
+      {
+        "core_id": "29",
+        "logical_cpu": 185,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "81,185"
+      },
+      {
+        "core_id": "30",
+        "logical_cpu": 186,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "82,186"
+      },
+      {
+        "core_id": "31",
+        "logical_cpu": 187,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "83,187"
+      },
+      {
+        "core_id": "32",
+        "logical_cpu": 188,
+        "package_id": "1",
+        "reported_mhz": "3200.000",
+        "thread_siblings": "84,188"
+      },
+      {
+        "core_id": "33",
+        "logical_cpu": 189,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "85,189"
+      },
+      {
+        "core_id": "34",
+        "logical_cpu": 190,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "86,190"
+      },
+      {
+        "core_id": "35",
+        "logical_cpu": 191,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "87,191"
+      },
+      {
+        "core_id": "36",
+        "logical_cpu": 192,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "88,192"
+      },
+      {
+        "core_id": "37",
+        "logical_cpu": 193,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "89,193"
+      },
+      {
+        "core_id": "38",
+        "logical_cpu": 194,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "90,194"
+      },
+      {
+        "core_id": "39",
+        "logical_cpu": 195,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "91,195"
+      },
+      {
+        "core_id": "40",
+        "logical_cpu": 196,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "92,196"
+      },
+      {
+        "core_id": "41",
+        "logical_cpu": 197,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "93,197"
+      },
+      {
+        "core_id": "42",
+        "logical_cpu": 198,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "94,198"
+      },
+      {
+        "core_id": "43",
+        "logical_cpu": 199,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "95,199"
+      },
+      {
+        "core_id": "44",
+        "logical_cpu": 200,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "96,200"
+      },
+      {
+        "core_id": "45",
+        "logical_cpu": 201,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "97,201"
+      },
+      {
+        "core_id": "46",
+        "logical_cpu": 202,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "98,202"
+      },
+      {
+        "core_id": "47",
+        "logical_cpu": 203,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "99,203"
+      },
+      {
+        "core_id": "48",
+        "logical_cpu": 204,
+        "package_id": "1",
+        "reported_mhz": "2101.000",
+        "thread_siblings": "100,204"
+      },
+      {
+        "core_id": "49",
+        "logical_cpu": 205,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "101,205"
+      },
+      {
+        "core_id": "50",
+        "logical_cpu": 206,
+        "package_id": "1",
+        "reported_mhz": "2100.000",
+        "thread_siblings": "102,206"
+      },
+      {
+        "core_id": "51",
+        "logical_cpu": 207,
+        "package_id": "1",
+        "reported_mhz": "800.000",
+        "thread_siblings": "103,207"
+      }
+    ]
+  },
+  "gpu": {
+    "cuda_toolkit": {
+      "command": [
+        "/usr/local/cuda-13.0/bin/nvcc",
+        "--version"
+      ],
+      "exit_code": 0,
+      "stdout": "nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2025 NVIDIA Corporation\nBuilt on Wed_Aug_20_01:58:59_PM_PDT_2025\nCuda compilation tools, release 13.0, V13.0.88\nBuild cuda_13.0.r13.0/compiler.36424714_0"
+    },
+    "cupqc_root": null,
+    "devices": [
+      {
+        "compute_capability": "12.0",
+        "driver_version": "580.76.05",
+        "index": "0",
+        "memory_mib": "32607",
+        "name": "NVIDIA GeForce RTX 5090",
+        "pstate": "P8"
+      }
+    ],
+    "driver_cuda_compatibility": "13.0",
+    "nvidia_smi": {
+      "command": [
+        "/usr/bin/nvidia-smi",
+        "--query-gpu=index,name,driver_version,memory.total,compute_cap,pstate",
+        "--format=csv,noheader,nounits"
+      ],
+      "exit_code": 0,
+      "stdout": "0, NVIDIA GeForce RTX 5090, 580.76.05, 32607, 12.0, P8"
+    }
+  },
+  "liboqs": {
+    "cmake_package": "/root/autodl-tmp/hykem/third_party/install/liboqs/lib/cmake/liboqs",
+    "installed_features": {
+      "OQS_COMPILE_BUILD_TARGET": "\"x86_64-Linux-5.15.0-119-generic\"",
+      "OQS_DIST_ARM32_V7_BUILD": null,
+      "OQS_DIST_ARM64_V8_BUILD": null,
+      "OQS_DIST_BUILD": "1",
+      "OQS_DIST_PPC64LE_BUILD": null,
+      "OQS_DIST_X86_64_BUILD": "1",
+      "OQS_DIST_X86_BUILD": null,
+      "OQS_ENABLE_KEM_ml_kem_1024": "1",
+      "OQS_ENABLE_KEM_ml_kem_1024_aarch64": null,
+      "OQS_ENABLE_KEM_ml_kem_1024_cuda": null,
+      "OQS_ENABLE_KEM_ml_kem_1024_icicle_cuda": null,
+      "OQS_ENABLE_KEM_ml_kem_1024_x86_64": "1",
+      "OQS_ENABLE_KEM_ml_kem_512": null,
+      "OQS_ENABLE_KEM_ml_kem_512_aarch64": null,
+      "OQS_ENABLE_KEM_ml_kem_512_cuda": null,
+      "OQS_ENABLE_KEM_ml_kem_512_icicle_cuda": null,
+      "OQS_ENABLE_KEM_ml_kem_512_x86_64": null,
+      "OQS_ENABLE_KEM_ml_kem_768": "1",
+      "OQS_ENABLE_KEM_ml_kem_768_aarch64": null,
+      "OQS_ENABLE_KEM_ml_kem_768_cuda": null,
+      "OQS_ENABLE_KEM_ml_kem_768_icicle_cuda": null,
+      "OQS_ENABLE_KEM_ml_kem_768_x86_64": "1",
+      "OQS_OPT_TARGET": "\"generic\"",
+      "OQS_USE_ADX_INSTRUCTIONS": null,
+      "OQS_USE_AES_INSTRUCTIONS": null,
+      "OQS_USE_AES_OPENSSL": null,
+      "OQS_USE_ARM_AES_INSTRUCTIONS": null,
+      "OQS_USE_ARM_NEON_INSTRUCTIONS": null,
+      "OQS_USE_ARM_SHA2_INSTRUCTIONS": null,
+      "OQS_USE_ARM_SHA3_INSTRUCTIONS": null,
+      "OQS_USE_AVX2_INSTRUCTIONS": null,
+      "OQS_USE_AVX512_INSTRUCTIONS": null,
+      "OQS_USE_AVX_INSTRUCTIONS": null,
+      "OQS_USE_BMI1_INSTRUCTIONS": null,
+      "OQS_USE_BMI2_INSTRUCTIONS": null,
+      "OQS_USE_CUPQC": "0",
+      "OQS_USE_ICICLE": "0",
+      "OQS_USE_OPENSSL": null,
+      "OQS_USE_PCLMULQDQ_INSTRUCTIONS": null,
+      "OQS_USE_POPCNT_INSTRUCTIONS": null,
+      "OQS_USE_PTHREADS": "1",
+      "OQS_USE_SHA2_OPENSSL": null,
+      "OQS_USE_SHA3_AVX512VL": "1",
+      "OQS_USE_SHA3_OPENSSL": null,
+      "OQS_USE_SSE2_INSTRUCTIONS": null,
+      "OQS_USE_SSE3_INSTRUCTIONS": null,
+      "OQS_USE_SSE_INSTRUCTIONS": null,
+      "OQS_USE_VPCLMULQDQ_INSTRUCTIONS": null
+    },
+    "installed_header": "/root/autodl-tmp/hykem/third_party/install/liboqs/include/oqs/oqsconfig.h",
+    "local_build": {
+      "available": true,
+      "path": "/root/autodl-tmp/hykem/third_party/build/liboqs/CMakeCache.txt",
+      "settings": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "/usr/bin/cc",
+        "CMAKE_C_COMPILER-ADVANCED": "1",
+        "CMAKE_C_COMPILER_AR": "/usr/bin/gcc-ar-11",
+        "CMAKE_C_COMPILER_AR-ADVANCED": "1",
+        "CMAKE_C_COMPILER_RANLIB": "/usr/bin/gcc-ranlib-11",
+        "CMAKE_C_COMPILER_RANLIB-ADVANCED": "1",
+        "CMAKE_C_FLAGS": "",
+        "CMAKE_C_FLAGS-ADVANCED": "1",
+        "CMAKE_C_FLAGS_DEBUG": "-g",
+        "CMAKE_C_FLAGS_DEBUG-ADVANCED": "1",
+        "CMAKE_C_FLAGS_MINSIZEREL": "-Os -DNDEBUG",
+        "CMAKE_C_FLAGS_MINSIZEREL-ADVANCED": "1",
+        "CMAKE_C_FLAGS_RELEASE": "-O3 -DNDEBUG",
+        "CMAKE_C_FLAGS_RELEASE-ADVANCED": "1",
+        "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O2 -g -DNDEBUG",
+        "CMAKE_C_FLAGS_RELWITHDEBINFO-ADVANCED": "1",
+        "OQS_BUILD_ONLY_LIB": "ON",
+        "OQS_DIST_BUILD": "ON",
+        "OQS_DLOPEN_OPENSSL": "OFF",
+        "OQS_EMBEDDED_BUILD": "OFF",
+        "OQS_ENABLE_KEM_BIKE": "ON",
+        "OQS_ENABLE_KEM_CLASSIC_MCELIECE": "ON",
+        "OQS_ENABLE_KEM_FRODOKEM": "ON",
+        "OQS_ENABLE_KEM_HQC": "ON",
+        "OQS_ENABLE_KEM_KYBER": "ON",
+        "OQS_ENABLE_KEM_ML_KEM": "ON",
+        "OQS_ENABLE_KEM_NTRU": "ON",
+        "OQS_ENABLE_KEM_NTRUPRIME": "ON",
+        "OQS_ENABLE_KEM_bike_l1": "ON",
+        "OQS_ENABLE_KEM_bike_l3": "ON",
+        "OQS_ENABLE_KEM_bike_l5": "ON",
+        "OQS_ENABLE_KEM_classic_mceliece_348864": "ON",
+        "OQS_ENABLE_KEM_classic_mceliece_348864f": "ON",
+        "OQS_ENABLE_KEM_classic_mceliece_460896": "ON",
+        "OQS_ENABLE_KEM_classic_mceliece_460896f": "ON",
+        "OQS_ENABLE_KEM_classic_mceliece_6688128": "ON",
+        "OQS_ENABLE_KEM_classic_mceliece_6688128f": "ON",
+        "OQS_ENABLE_KEM_classic_mceliece_6960119": "ON",
+        "OQS_ENABLE_KEM_classic_mceliece_6960119f": "ON",
+        "OQS_ENABLE_KEM_classic_mceliece_8192128": "ON",
+        "OQS_ENABLE_KEM_classic_mceliece_8192128f": "ON",
+        "OQS_ENABLE_KEM_efrodokem_1344_aes": "ON",
+        "OQS_ENABLE_KEM_efrodokem_1344_shake": "ON",
+        "OQS_ENABLE_KEM_efrodokem_640_aes": "ON",
+        "OQS_ENABLE_KEM_efrodokem_640_shake": "ON",
+        "OQS_ENABLE_KEM_efrodokem_976_aes": "ON",
+        "OQS_ENABLE_KEM_efrodokem_976_shake": "ON",
+        "OQS_ENABLE_KEM_frodokem_1344_aes": "ON",
+        "OQS_ENABLE_KEM_frodokem_1344_shake": "ON",
+        "OQS_ENABLE_KEM_frodokem_640_aes": "ON",
+        "OQS_ENABLE_KEM_frodokem_640_shake": "ON",
+        "OQS_ENABLE_KEM_frodokem_976_aes": "ON",
+        "OQS_ENABLE_KEM_frodokem_976_shake": "ON",
+        "OQS_ENABLE_KEM_hqc_1": "ON",
+        "OQS_ENABLE_KEM_hqc_3": "ON",
+        "OQS_ENABLE_KEM_hqc_5": "ON",
+        "OQS_ENABLE_KEM_kyber_1024": "ON",
+        "OQS_ENABLE_KEM_kyber_512": "ON",
+        "OQS_ENABLE_KEM_kyber_768": "ON",
+        "OQS_ENABLE_KEM_ml_kem_1024": "ON",
+        "OQS_ENABLE_KEM_ml_kem_1024_x86_64": "ON",
+        "OQS_ENABLE_KEM_ml_kem_512": "ON",
+        "OQS_ENABLE_KEM_ml_kem_768": "ON",
+        "OQS_ENABLE_KEM_ml_kem_768_x86_64": "ON",
+        "OQS_ENABLE_KEM_ntru_hps2048509": "ON",
+        "OQS_ENABLE_KEM_ntru_hps2048509_avx2": "ON",
+        "OQS_ENABLE_KEM_ntru_hps2048677": "ON",
+        "OQS_ENABLE_KEM_ntru_hps2048677_avx2": "ON",
+        "OQS_ENABLE_KEM_ntru_hps40961229": "ON",
+        "OQS_ENABLE_KEM_ntru_hps4096821": "ON",
+        "OQS_ENABLE_KEM_ntru_hps4096821_avx2": "ON",
+        "OQS_ENABLE_KEM_ntru_hrss1373": "ON",
+        "OQS_ENABLE_KEM_ntru_hrss701": "ON",
+        "OQS_ENABLE_KEM_ntru_hrss701_avx2": "ON",
+        "OQS_ENABLE_KEM_ntruprime_sntrup761": "ON",
+        "OQS_ENABLE_SHA3_xkcp_low_avx2": "ON",
+        "OQS_ENABLE_SIG_CROSS": "ON",
+        "OQS_ENABLE_SIG_FALCON": "ON",
+        "OQS_ENABLE_SIG_MAYO": "ON",
+        "OQS_ENABLE_SIG_ML_DSA": "ON",
+        "OQS_ENABLE_SIG_MQOM": "ON",
+        "OQS_ENABLE_SIG_SLH_DSA": "ON",
+        "OQS_ENABLE_SIG_SNOVA": "ON",
+        "OQS_ENABLE_SIG_STFL_LMS": "OFF",
+        "OQS_ENABLE_SIG_STFL_XMSS": "OFF",
+        "OQS_ENABLE_SIG_UOV": "ON",
+        "OQS_ENABLE_SIG_cross_rsdp_128_balanced": "ON",
+        "OQS_ENABLE_SIG_cross_rsdp_128_fast": "ON",
+        "OQS_ENABLE_SIG_cross_rsdp_128_small": "ON",
+        "OQS_ENABLE_SIG_cross_rsdp_192_balanced": "ON",
+        "OQS_ENABLE_SIG_cross_rsdp_192_fast": "ON",
+        "OQS_ENABLE_SIG_cross_rsdp_192_small": "ON",
+        "OQS_ENABLE_SIG_cross_rsdp_256_balanced": "ON",
+        "OQS_ENABLE_SIG_cross_rsdp_256_fast": "ON",
+        "OQS_ENABLE_SIG_cross_rsdp_256_small": "ON",
+        "OQS_ENABLE_SIG_cross_rsdpg_128_balanced": "ON",
+        "OQS_ENABLE_SIG_cross_rsdpg_128_fast": "ON",
+        "OQS_ENABLE_SIG_cross_rsdpg_128_small": "ON",
+        "OQS_ENABLE_SIG_cross_rsdpg_192_balanced": "ON",
+        "OQS_ENABLE_SIG_cross_rsdpg_192_fast": "ON",
+        "OQS_ENABLE_SIG_cross_rsdpg_192_small": "ON",
+        "OQS_ENABLE_SIG_cross_rsdpg_256_balanced": "ON",
+        "OQS_ENABLE_SIG_cross_rsdpg_256_fast": "ON",
+        "OQS_ENABLE_SIG_cross_rsdpg_256_small": "ON",
+        "OQS_ENABLE_SIG_falcon_1024": "ON",
+        "OQS_ENABLE_SIG_falcon_512": "ON",
+        "OQS_ENABLE_SIG_falcon_padded_1024": "ON",
+        "OQS_ENABLE_SIG_falcon_padded_512": "ON",
+        "OQS_ENABLE_SIG_mayo_1": "ON",
+        "OQS_ENABLE_SIG_mayo_2": "ON",
+        "OQS_ENABLE_SIG_mayo_3": "ON",
+        "OQS_ENABLE_SIG_mayo_5": "ON",
+        "OQS_ENABLE_SIG_ml_dsa_44": "ON",
+        "OQS_ENABLE_SIG_ml_dsa_65": "ON",
+        "OQS_ENABLE_SIG_ml_dsa_87": "ON",
+        "OQS_ENABLE_SIG_mqom_mqom2_cat1_gf16_fast_r3": "ON",
+        "OQS_ENABLE_SIG_mqom_mqom2_cat1_gf16_fast_r5": "ON",
+        "OQS_ENABLE_SIG_mqom_mqom2_cat1_gf16_short_r3": "ON",
+        "OQS_ENABLE_SIG_mqom_mqom2_cat1_gf16_short_r5": "ON",
+        "OQS_ENABLE_SIG_mqom_mqom2_cat3_gf16_fast_r3": "ON",
+        "OQS_ENABLE_SIG_mqom_mqom2_cat3_gf16_fast_r5": "ON",
+        "OQS_ENABLE_SIG_mqom_mqom2_cat3_gf16_short_r3": "ON",
+        "OQS_ENABLE_SIG_mqom_mqom2_cat3_gf16_short_r5": "ON",
+        "OQS_ENABLE_SIG_mqom_mqom2_cat5_gf16_fast_r3": "ON",
+        "OQS_ENABLE_SIG_mqom_mqom2_cat5_gf16_fast_r5": "ON",
+        "OQS_ENABLE_SIG_mqom_mqom2_cat5_gf16_short_r3": "ON",
+        "OQS_ENABLE_SIG_mqom_mqom2_cat5_gf16_short_r5": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_pure_sha2_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_pure_sha2_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_pure_sha2_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_pure_sha2_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_pure_sha2_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_pure_sha2_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_pure_shake_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_pure_shake_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_pure_shake_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_pure_shake_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_pure_shake_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_pure_shake_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_224_prehash_sha2_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_224_prehash_sha2_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_224_prehash_sha2_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_224_prehash_sha2_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_224_prehash_sha2_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_224_prehash_sha2_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_224_prehash_shake_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_224_prehash_shake_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_224_prehash_shake_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_224_prehash_shake_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_224_prehash_shake_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_224_prehash_shake_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_256_prehash_sha2_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_256_prehash_sha2_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_256_prehash_sha2_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_256_prehash_sha2_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_256_prehash_sha2_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_256_prehash_sha2_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_256_prehash_shake_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_256_prehash_shake_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_256_prehash_shake_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_256_prehash_shake_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_256_prehash_shake_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_256_prehash_shake_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_384_prehash_sha2_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_384_prehash_sha2_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_384_prehash_sha2_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_384_prehash_sha2_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_384_prehash_sha2_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_384_prehash_sha2_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_384_prehash_shake_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_384_prehash_shake_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_384_prehash_shake_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_384_prehash_shake_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_384_prehash_shake_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_384_prehash_shake_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_224_prehash_sha2_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_224_prehash_sha2_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_224_prehash_sha2_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_224_prehash_sha2_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_224_prehash_sha2_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_224_prehash_sha2_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_224_prehash_shake_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_224_prehash_shake_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_224_prehash_shake_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_224_prehash_shake_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_224_prehash_shake_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_224_prehash_shake_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_256_prehash_sha2_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_256_prehash_sha2_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_256_prehash_sha2_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_256_prehash_sha2_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_256_prehash_sha2_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_256_prehash_sha2_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_256_prehash_shake_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_256_prehash_shake_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_256_prehash_shake_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_256_prehash_shake_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_256_prehash_shake_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_256_prehash_shake_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_prehash_sha2_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_prehash_sha2_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_prehash_sha2_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_prehash_sha2_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_prehash_sha2_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_prehash_sha2_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_prehash_shake_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_prehash_shake_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_prehash_shake_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_prehash_shake_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_prehash_shake_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha2_512_prehash_shake_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_224_prehash_sha2_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_224_prehash_sha2_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_224_prehash_sha2_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_224_prehash_sha2_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_224_prehash_sha2_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_224_prehash_sha2_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_224_prehash_shake_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_224_prehash_shake_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_224_prehash_shake_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_224_prehash_shake_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_224_prehash_shake_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_224_prehash_shake_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_256_prehash_sha2_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_256_prehash_sha2_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_256_prehash_sha2_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_256_prehash_sha2_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_256_prehash_sha2_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_256_prehash_sha2_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_256_prehash_shake_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_256_prehash_shake_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_256_prehash_shake_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_256_prehash_shake_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_256_prehash_shake_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_256_prehash_shake_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_384_prehash_sha2_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_384_prehash_sha2_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_384_prehash_sha2_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_384_prehash_sha2_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_384_prehash_sha2_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_384_prehash_sha2_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_384_prehash_shake_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_384_prehash_shake_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_384_prehash_shake_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_384_prehash_shake_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_384_prehash_shake_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_384_prehash_shake_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_512_prehash_sha2_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_512_prehash_sha2_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_512_prehash_sha2_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_512_prehash_sha2_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_512_prehash_sha2_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_512_prehash_sha2_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_512_prehash_shake_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_512_prehash_shake_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_512_prehash_shake_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_512_prehash_shake_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_512_prehash_shake_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_sha3_512_prehash_shake_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_128_prehash_sha2_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_128_prehash_sha2_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_128_prehash_sha2_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_128_prehash_sha2_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_128_prehash_sha2_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_128_prehash_sha2_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_128_prehash_shake_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_128_prehash_shake_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_128_prehash_shake_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_128_prehash_shake_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_128_prehash_shake_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_128_prehash_shake_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_256_prehash_sha2_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_256_prehash_sha2_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_256_prehash_sha2_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_256_prehash_sha2_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_256_prehash_sha2_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_256_prehash_sha2_256s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_256_prehash_shake_128f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_256_prehash_shake_128s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_256_prehash_shake_192f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_256_prehash_shake_192s": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_256_prehash_shake_256f": "ON",
+        "OQS_ENABLE_SIG_slh_dsa_shake_256_prehash_shake_256s": "ON",
+        "OQS_ENABLE_SIG_snova_SNOVA_24_5_4": "ON",
+        "OQS_ENABLE_SIG_snova_SNOVA_24_5_4_SHAKE": "ON",
+        "OQS_ENABLE_SIG_snova_SNOVA_24_5_4_SHAKE_esk": "ON",
+        "OQS_ENABLE_SIG_snova_SNOVA_24_5_4_esk": "ON",
+        "OQS_ENABLE_SIG_snova_SNOVA_24_5_5": "ON",
+        "OQS_ENABLE_SIG_snova_SNOVA_25_8_3": "ON",
+        "OQS_ENABLE_SIG_snova_SNOVA_29_6_5": "ON",
+        "OQS_ENABLE_SIG_snova_SNOVA_37_17_2": "ON",
+        "OQS_ENABLE_SIG_snova_SNOVA_37_8_4": "ON",
+        "OQS_ENABLE_SIG_snova_SNOVA_49_11_3": "ON",
+        "OQS_ENABLE_SIG_snova_SNOVA_56_25_2": "ON",
+        "OQS_ENABLE_SIG_snova_SNOVA_60_10_4": "ON",
+        "OQS_ENABLE_SIG_uov_ov_III": "ON",
+        "OQS_ENABLE_SIG_uov_ov_III_pkc": "ON",
+        "OQS_ENABLE_SIG_uov_ov_III_pkc_skc": "ON",
+        "OQS_ENABLE_SIG_uov_ov_Ip": "ON",
+        "OQS_ENABLE_SIG_uov_ov_Ip_pkc": "ON",
+        "OQS_ENABLE_SIG_uov_ov_Ip_pkc_skc": "ON",
+        "OQS_ENABLE_SIG_uov_ov_Is": "ON",
+        "OQS_ENABLE_SIG_uov_ov_Is_pkc": "ON",
+        "OQS_ENABLE_SIG_uov_ov_Is_pkc_skc": "ON",
+        "OQS_ENABLE_SIG_uov_ov_V": "ON",
+        "OQS_ENABLE_SIG_uov_ov_V_pkc": "ON",
+        "OQS_ENABLE_SIG_uov_ov_V_pkc_skc": "ON",
+        "OQS_HAZARDOUS_EXPERIMENTAL_ENABLE_SIG_STFL_KEY_SIG_GEN": "OFF",
+        "OQS_LIBJADE_BUILD": "OFF",
+        "OQS_MEMOPT_BUILD": "OFF",
+        "OQS_MINIMAL_BUILD": "KEM_ml_kem_768;KEM_ml_kem_1024",
+        "OQS_OPT_TARGET": "auto",
+        "OQS_PERMIT_UNSUPPORTED_ARCHITECTURE": "OFF",
+        "OQS_PYTEST_NUMPROCESSES": "auto",
+        "OQS_SPEED_USE_ARM_PMU": "OFF",
+        "OQS_STRICT_WARNINGS": "OFF",
+        "OQS_USE_CUPQC": "OFF",
+        "OQS_USE_ICICLE": "OFF",
+        "OQS_USE_OPENSSL": "OFF",
+        "OQS_USE_SHA3_AVX512VL": "ON"
+      }
+    },
+    "version": "0.16.0"
+  },
+  "openssl": {
+    "hybrid_groups": [
+      "X25519MLKEM768",
+      "SecP256r1MLKEM768",
+      "SecP384r1MLKEM1024"
+    ],
+    "inherited_ia32cap": null,
+    "linked_crypto_library": "/root/autodl-tmp/hykem/third_party/install/openssl/lib/libcrypto.so",
+    "linked_ssl_library": "/root/autodl-tmp/hykem/third_party/install/openssl/lib/libssl.so",
+    "profiles": {
+      "native": {
+        "configured_mask": null,
+        "effective_mask": "0x7ffef3f7ffebffff:0xfb417ffef3bfb7ef:0x00001c30ffdd4432:0x0000000000040000:0x0000000000000000",
+        "probe": {
+          "command": [
+            "/root/autodl-tmp/hykem/third_party/install/openssl/bin/openssl",
+            "version",
+            "-c"
+          ],
+          "exit_code": 0,
+          "stdout": "CPUINFO: OPENSSL_ia32cap=0x7ffef3f7ffebffff:0xfb417ffef3bfb7ef:0x00001c30ffdd4432:0x0000000000040000:0x0000000000000000"
+        }
+      },
+      "openssl_avx2": {
+        "configured_mask": ":~0xfffffffffff7fed7:0:0:0",
+        "effective_mask": "0x7ffef3f7ffebffff:0x0000000000080128:0x0000000000000000:0x0000000000000000:0x0000000000000000",
+        "probe": {
+          "command": [
+            "/root/autodl-tmp/hykem/third_party/install/openssl/bin/openssl",
+            "version",
+            "-c"
+          ],
+          "exit_code": 0,
+          "stdout": "CPUINFO: OPENSSL_ia32cap=0x7ffef3f7ffebffff:0x0000000000080128:0x0000000000000000:0x0000000000000000:0x0000000000000000 env::~0xfffffffffff7fed7:0:0:0"
+        }
+      },
+      "openssl_generic": {
+        "configured_mask": "0:0:0:0:0",
+        "effective_mask": "0x0000000000000400:0x0000000000000000:0x0000000000000000:0x0000000000000000:0x0000000000000000",
+        "probe": {
+          "command": [
+            "/root/autodl-tmp/hykem/third_party/install/openssl/bin/openssl",
+            "version",
+            "-c"
+          ],
+          "exit_code": 0,
+          "stdout": "CPUINFO: OPENSSL_ia32cap=0x0000000000000400:0x0000000000000000:0x0000000000000000:0x0000000000000000:0x0000000000000000 env:0:0:0:0:0"
+        }
+      }
+    },
+    "tls_1_3_groups": {
+      "command": [
+        "/root/autodl-tmp/hykem/third_party/install/openssl/bin/openssl",
+        "list",
+        "-tls1_3",
+        "-tls-groups"
+      ],
+      "exit_code": 0,
+      "stdout": "secp256r1:secp384r1:secp521r1:x25519:x448:brainpoolP256r1tls13:brainpoolP384r1tls13:brainpoolP512r1tls13:curveSM2:ffdhe2048:ffdhe3072:ffdhe4096:ffdhe6144:ffdhe8192:MLKEM512:MLKEM768:MLKEM1024:SecP256r1MLKEM768:X25519MLKEM768:SecP384r1MLKEM1024:curveSM2MLKEM768"
+    },
+    "version": {
+      "command": [
+        "/root/autodl-tmp/hykem/third_party/install/openssl/bin/openssl",
+        "version",
+        "-a"
+      ],
+      "exit_code": 0,
+      "stdout": "OpenSSL 4.1.0 23 Oct 2026 (Library: OpenSSL 4.1.0 23 Oct 2026)\nbuilt on: Sun Dec  6 05:49:29 2026 UTC\nplatform: linux-x86_64\noptions:  bn(64,64)\ncompiler: gcc -fPIC -pthread -m64 -Wa,--noexecstack -Wall -O3 -DL_ENDIAN -DOPENSSL_PIC -DNDEBUG\nOPENSSLDIR: \"/root/autodl-tmp/hykem/third_party/install/openssl/ssl\"\nMODULESDIR: \"/root/autodl-tmp/hykem/third_party/install/openssl/lib/ossl-modules\"\nSeeding source: os-specific\nCPUINFO: OPENSSL_ia32cap=0x7ffef3f7ffebffff:0xfb417ffef3bfb7ef:0x00001c30ffdd4432:0x0000000000040000:0x0000000000000000"
+    }
+  },
+  "os": {
+    "architecture": "x86_64",
+    "distribution": {
+      "BUG_REPORT_URL": "https://bugs.launchpad.net/ubuntu/",
+      "HOME_URL": "https://www.ubuntu.com/",
+      "ID": "ubuntu",
+      "ID_LIKE": "debian",
+      "NAME": "Ubuntu",
+      "PRETTY_NAME": "Ubuntu 22.04.5 LTS",
+      "PRIVACY_POLICY_URL": "https://www.ubuntu.com/legal/terms-and-policies/privacy-policy",
+      "SUPPORT_URL": "https://help.ubuntu.com/",
+      "UBUNTU_CODENAME": "jammy",
+      "VERSION": "22.04.5 LTS (Jammy Jellyfish)",
+      "VERSION_CODENAME": "jammy",
+      "VERSION_ID": "22.04"
+    },
+    "execution_environment": "native",
+    "kernel_release": "5.15.0-119-generic",
+    "kernel_version": "#129-Ubuntu SMP Fri Aug 2 19:25:20 UTC 2024",
+    "system": "Linux",
+    "wsl2": false
+  },
+  "project_build": {
+    "available": true,
+    "path": "/root/autodl-tmp/hykem/build-v8-sm120/CMakeCache.txt",
+    "settings": {
+      "CMAKE_BUILD_TYPE": "Release",
+      "CMAKE_CUDA_ARCHITECTURES": "120",
+      "CMAKE_CUDA_COMPILER": "/usr/local/cuda-13.0/bin/nvcc",
+      "CMAKE_CUDA_COMPILER-ADVANCED": "1",
+      "CMAKE_CUDA_FLAGS": "",
+      "CMAKE_CUDA_FLAGS-ADVANCED": "1",
+      "CMAKE_CUDA_FLAGS_DEBUG": "-g",
+      "CMAKE_CUDA_FLAGS_DEBUG-ADVANCED": "1",
+      "CMAKE_CUDA_FLAGS_MINSIZEREL": "-O1 -DNDEBUG",
+      "CMAKE_CUDA_FLAGS_MINSIZEREL-ADVANCED": "1",
+      "CMAKE_CUDA_FLAGS_RELEASE": "-O3 -DNDEBUG",
+      "CMAKE_CUDA_FLAGS_RELEASE-ADVANCED": "1",
+      "CMAKE_CUDA_FLAGS_RELWITHDEBINFO": "-O2 -g -DNDEBUG",
+      "CMAKE_CUDA_FLAGS_RELWITHDEBINFO-ADVANCED": "1",
+      "CMAKE_CXX_COMPILER": "/usr/bin/c++",
+      "CMAKE_CXX_COMPILER-ADVANCED": "1",
+      "CMAKE_CXX_COMPILER_AR": "/usr/bin/gcc-ar-11",
+      "CMAKE_CXX_COMPILER_AR-ADVANCED": "1",
+      "CMAKE_CXX_COMPILER_RANLIB": "/usr/bin/gcc-ranlib-11",
+      "CMAKE_CXX_COMPILER_RANLIB-ADVANCED": "1",
+      "CMAKE_CXX_FLAGS": "",
+      "CMAKE_CXX_FLAGS-ADVANCED": "1",
+      "CMAKE_CXX_FLAGS_DEBUG": "-g",
+      "CMAKE_CXX_FLAGS_DEBUG-ADVANCED": "1",
+      "CMAKE_CXX_FLAGS_MINSIZEREL": "-Os -DNDEBUG",
+      "CMAKE_CXX_FLAGS_MINSIZEREL-ADVANCED": "1",
+      "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+      "CMAKE_CXX_FLAGS_RELEASE-ADVANCED": "1",
+      "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g -DNDEBUG",
+      "CMAKE_CXX_FLAGS_RELWITHDEBINFO-ADVANCED": "1",
+      "CMAKE_GENERATOR": "Ninja",
+      "CMAKE_GENERATOR_INSTANCE": "",
+      "CMAKE_GENERATOR_PLATFORM": "",
+      "CMAKE_GENERATOR_TOOLSET": "",
+      "CMAKE_MAKE_PROGRAM": "/usr/bin/ninja",
+      "CMAKE_MAKE_PROGRAM-ADVANCED": "1",
+      "CUPQC_ROOT": "",
+      "HYKEM_CERT_DIR": "/root/autodl-tmp/hykem/configs/certs",
+      "HYKEM_ENABLE_CUDA": "ON",
+      "HYKEM_GPU_MAX_REGISTERS": "40",
+      "HYKEM_HAS_CUPQC": "OFF",
+      "HYKEM_HAVE_CUPQC": "OFF",
+      "HYKEM_TEST_CUDA": "ON",
+      "OPENSSL_CRYPTO_LIBRARY": "/root/autodl-tmp/hykem/third_party/install/openssl/lib/libcrypto.so",
+      "OPENSSL_CRYPTO_LIBRARY-ADVANCED": "1",
+      "OPENSSL_INCLUDE_DIR": "/root/autodl-tmp/hykem/third_party/install/openssl/include",
+      "OPENSSL_INCLUDE_DIR-ADVANCED": "1",
+      "OPENSSL_SSL_LIBRARY": "/root/autodl-tmp/hykem/third_party/install/openssl/lib/libssl.so",
+      "OPENSSL_SSL_LIBRARY-ADVANCED": "1",
+      "Python3_EXECUTABLE": "/root/miniconda3/bin/python",
+      "liboqs_DIR": "/root/autodl-tmp/hykem/third_party/install/liboqs/lib/cmake/liboqs"
+    }
+  },
+  "python": {
+    "executable": "/root/miniconda3/bin/python",
+    "packages": {
+      "matplotlib": "3.11.0",
+      "numpy": "2.4.6",
+      "pandas": "3.1.2",
+      "psutil": "7.2.2",
+      "pytest": "9.2.0",
+      "pyyaml": "6.0.3",
+      "scipy": "1.18.1"
+    },
+    "version": "3.12.3"
+  },
+  "tools": {
+    "clang": {
+      "command": [
+        "clang",
+        "--version"
+      ],
+      "error": "executable unavailable"
+    },
+    "cmake": {
+      "command": [
+        "/usr/bin/cmake",
+        "--version"
+      ],
+      "exit_code": 0,
+      "stdout": "cmake version 3.22.1\n\nCMake suite maintained and supported by Kitware (kitware.com/cmake)."
+    },
+    "configured_build_tool": {
+      "command": [
+        "/usr/bin/ninja",
+        "--version"
+      ],
+      "exit_code": 0,
+      "stdout": "1.10.1"
+    },
+    "configured_cxx": {
+      "command": [
+        "/usr/bin/c++",
+        "--version"
+      ],
+      "exit_code": 0,
+      "stdout": "c++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0\nCopyright (C) 2021 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."
+    },
+    "g++": {
+      "command": [
+        "/usr/bin/g++",
+        "--version"
+      ],
+      "exit_code": 0,
+      "stdout": "g++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0\nCopyright (C) 2021 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."
+    },
+    "gcc": {
+      "command": [
+        "/usr/bin/gcc",
+        "--version"
+      ],
+      "exit_code": 0,
+      "stdout": "gcc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0\nCopyright (C) 2021 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."
+    },
+    "hwloc": {
+      "command": [
+        "lstopo",
+        "--version"
+      ],
+      "error": "executable unavailable"
+    },
+    "ninja": {
+      "command": [
+        "/usr/bin/ninja",
+        "--version"
+      ],
+      "exit_code": 0,
+      "stdout": "1.10.1"
+    },
+    "numactl": {
+      "command": [
+        "numactl",
+        "--version"
+      ],
+      "error": "executable unavailable"
+    },
+    "pkg-config": {
+      "command": [
+        "/usr/bin/pkg-config",
+        "--version"
+      ],
+      "exit_code": 0,
+      "stdout": "0.29.2"
+    },
+    "taskset": {
+      "command": [
+        "/usr/bin/taskset",
+        "--version"
+      ],
+      "exit_code": 0,
+      "stdout": "taskset from util-linux 2.37.2"
+    }
+  }
+}

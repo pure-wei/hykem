@@ -68,6 +68,15 @@ if(HYKEM_ENABLE_CUDA)
         target_include_directories(hykem_gpu PUBLIC include)
         target_link_libraries(hykem_gpu PUBLIC CUDA::cudart PRIVATE hykem_cpu)
         set_target_properties(hykem_gpu PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+        # Keep the documented per-thread register envelope. On sm_120 with
+        # CUDA 13.0 ptxas allocates 44 registers for the compact ML-KEM-768
+        # NTT where the sm_89 archive measured 40; pinning the ceiling
+        # restores 40 with STACK=0, LOCAL=0 and LDL/STL=0 (audited).
+        set(HYKEM_GPU_MAX_REGISTERS 40 CACHE STRING "Per-thread register ceiling for GPU kernels")
+        if(HYKEM_GPU_MAX_REGISTERS)
+            target_compile_options(hykem_gpu PRIVATE
+                $<$<COMPILE_LANGUAGE:CUDA>:-maxrregcount=${HYKEM_GPU_MAX_REGISTERS}>)
+        endif()
         if(CUPQC_ROOT)
             if(CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 12.8)
                 message(FATAL_ERROR "cuPQC-PK requires CUDA 12.8 or newer")

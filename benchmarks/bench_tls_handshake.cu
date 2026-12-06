@@ -88,13 +88,22 @@ Options parse_options(int argc, char** argv) {
     if (options.group.empty() || options.model.empty() || options.max_wait_us > options.planning_sla_us) {
         throw std::invalid_argument("require --group and --model with hold time within the planning SLA");
     }
-    if ((options.system_stack && options.rtt_ms) ||
-        ((options.system_stack || options.rtt_ms) && options.cupqc_model.empty())) {
-        throw std::invalid_argument("--system-stack and --rtt-ms are distinct comparisons requiring --cupqc-model");
+    if (options.system_stack && options.rtt_ms) {
+        throw std::invalid_argument("--system-stack and --rtt-ms are distinct comparisons");
+    }
+    // The system-stack ablation compares against the vendor kernel and needs
+    // its cost model. The RTT experiment is a native-versus-HyKEM comparison
+    // and must stay runnable on hosts without an sm_120-compatible cuPQC SDK.
+    if (options.system_stack && options.cupqc_model.empty()) {
+        throw std::invalid_argument("--system-stack requires --cupqc-model");
     }
     if (options.concurrency.empty()) {
-        options.concurrency = options.rtt_ms ? std::vector<unsigned>{128} : std::vector<unsigned>{64, 128};
-        if (options.cupqc_model.empty()) options.concurrency.push_back(256);
+        if (options.rtt_ms) {
+            options.concurrency = {128};
+        } else {
+            options.concurrency = {64, 128};
+            if (options.cupqc_model.empty()) options.concurrency.push_back(256);
+        }
     }
     for (const auto concurrency : options.concurrency) {
         if (concurrency < worker_count || concurrency > options.connections || options.batch > concurrency) {

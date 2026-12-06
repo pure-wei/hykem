@@ -1,0 +1,20 @@
+% Cross-generation scaling of transfer, kernel, closed crossover, open-loop throughput and TLS p99 between Ada sm_89 and Blackwell sm_120 under the sla_hybrid+sla_hybrid_calibrated+sla_hybrid_reuse_a policy.
+% In the preamble use \usepackage{booktabs}.
+\begin{tabular}{lrrrr}
+\toprule
+Metric & 4070 Ti SUPER (sm_89) & RTX 5090 (sm_120) & change & \\
+\midrule
+A H2D B=128 (µs) & 44.3 & 10.1 & -77.2\% & \\
+A D2H B=128 (µs) & 41.1 & 7.7 & -81.3\% & \\
+A kernel B=128 (µs) & 97.9 & 54.1 & -44.7\% & \\
+B H2D B=128 (µs) & 44.6 & 11.5 & -74.3\% & \\
+B D2H B=128 (µs) & 44.8 & 7.2 & -83.9\% & \\
+B kernel B=128 (µs) & 99.3 & 53.8 & -45.8\% & \\
+C H2D B=128 (µs) & 56.9 & 14.4 & -74.7\% & \\
+C D2H B=128 (µs) & 49.9 & 10.4 & -79.2\% & \\
+C kernel B=128 (µs) & 1324.2 & 69.6 & -94.7\% & \\
+A sustainable Steady/5 ms (k/s) & 88 & 40 & -54.5\% & \\
+B sustainable Steady/5 ms (k/s) & 63 & 21 & -66.6\% & \\
+C sustainable Steady/5 ms (k/s) & 2 & 0 & -91.1\% & \\
+\bottomrule
+\end{tabular}

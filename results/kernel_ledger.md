@@ -149,3 +149,29 @@ Base `3f072e2` plus V3 working tree. Source and configuration SHA-256 `6cf1cdb69
 - 仓库在目标机由 tarball 解压，原无 `.git`；已从 `https://github.com/pure-wei/hykem` 取回历史并对齐 `422d8fd`，本分支提交自该基线起算。
 - 目标机到 github.com 直连不可用（`git clone` 与 release 资产均超时/EOF）。可行路径是 AutoDL 学术加速 `/etc/network_turbo`，或 `codeload.github.com` 归档；pip 需从默认阿里云镜像切到清华镜像才能取得 CPython 3.12 的 `scipy`/`pandas`。以上均固化在 `scripts/setup_rtx5090.sh` 并以 `--check-only` 复验。
 - 待补：`--require-ncu` 真实计数器（需特权容器）、三组七轮配对、20×200k dudect、开放到达、完整 TLS、Fig 1–6、`v8_sm120_report.md`、`PAPER_SUMMARY_SM120.md`。
+
+## 2026-12-06 · RTX 5090 原生 sm_120 全量复现与跨代对照
+
+工作分支 `rtx5090-native-sm120`，基线 `1b11754` 加本轮测量工作树。目标机为 AutoDL 共享容器内 RTX 5090，`compute_cap 12.0`，驱动 580.76.05，CUDA 13.0.88，gcc 11.4。主矩阵固定 `taskset -c 0,2,4,6`（Socket 0 四个不同物理核），预算消融 8 核集合 `0,1,2,3,4,5,6,7`。`HYKEM_HAVE_CUPQC=OFF`；NCU 计数器不可用，全部 timing 为 CUDA Event 加 SASS 审计。[完整报告](v8_sm120_report.md) · [数据总表](PAPER_SUMMARY_SM120.md) · [环境](v8_sm120_env.json)
+
+| 对照 | 证据 | 决策 |
+|---|---|---|
+| 归档静态审计 → 原生 sm_120 全量实测 | CTest **12/12**，调度器/TLS 压力 **20/20**。三组七轮交错配对、开放到达九格、2/4/8 核预算、三组 64/128/256 并发 TLS、A/B 组 0/1/10 ms RTT 全部产出。 | 保留原生 `sm_120` 构建，静态结论升级为实测门禁 |
+| CMake 默认架构 75（PTX JIT）→ 显式 120 | 未显式指定时 CMakeCache 落到 `75`，`cuobjdump` 只见 `sm_75` SASS，内核靠 PTX JIT 运行。钉住 `CMAKE_CUDA_ARCHITECTURES=120` 后为 `compute_120,sm_120`，SASS 10 处 `arch = sm_120`。运行器新增配置后校验，架构不符直接失败。 [审计](v8_sm120_constant_time_audit.md) | 保留显式架构与校验，禁止隐式 JIT 数据进论文 |
+| 40 REG 门禁在 Blackwell 上被突破 → 固定上限 | ptxas 对紧凑 ML-KEM-768 `mlkem_ntt_fused` 默认分配 **44 REG**。加 `HYKEM_GPU_MAX_REGISTERS=40` 后回到 40 REG，STACK 0、LOCAL 0、`LDL/STL` 0，审计 **0 发现**。ML-KEM-1024 同核为 40 REG、shared 5632 B。 | 保留 40 REG 上限，跨架构资源包络一致 |
+| dudect 原生 Linux 噪声 | 12 面板 × 200,000 样本，峰值 `\|t\| = 2.096`，发散面板 0，门槛 4.5。低于归档 sm_89 的 2.938。 [JSON](v8_dudect_sm120.json) | 保留正式时序门禁 |
+| 闭合批量：B≤8 由 CPU 领先，B≥16 转 GPU | 同轮 p50 加速：A 组 B=1 0.676× → B=128 **1.394×**（交叉点 B=16）；B 组 B=4 起转正，B=64 **1.744×**；C 组 B=8 1.573×、B=128 1.008×。 [闭合 CSV](v8_sm120_groups_overlap.csv) | 保留小批 CPU 回退；大批走 Graph |
+| B=256 扩展性（标准 7 桶外单独探测） | 固定 7 轮与 64 批/轮，仅把桶扩到 256：A CPU 20.23 / Graph 20.25 µs·req⁻¹，B 25.71/25.37，C 336.2/333.1。GPU 与 CPU 基本持平，未见新拐点。 [探测 CSV](v8_sm120_probe_batches.csv) | 记录为饱和证据，不并入标准口径 |
+| 开放到达可持续吞吐 | Steady/5 ms：A 40 k/s（GPU 份额 50.8%）、B 20.9 k/s（2.6%）、C 0.2 k/s（0%）。Burst 与 Load-Shift 同网格产出。 [开放 CSV](v8_sm120_open_loop.csv) | 保留 SLA 门禁；GPU 收益集中在延迟敏感档 |
+| 2/4/8 核预算 | A：2 核 24 k/s（5 ms）、4 核 40 k/s、8 核 40 k/s（p99 970 µs 最优）；B：15.65/20.9/20.9 k/s；C：0.2/0.2/0.1 k/s。8 核见饱和。 [预算 CSV](v8_sm120_core_budgets.csv) | 保留四核主口径，八核只作扩展性证据 |
+| 完整 TLS 与 RTT | 64/128/256 并发下 HyKEM SLA、fixed 与 native 三路 p99 基本重合（128 并发 A 21.1/21.5/21.4 ms）。RTT 0→10 ms 时 A 组握手 p99 21.3→34.9 ms，服务端协商 p99 7.64→3.02 ms。 [TLS](v8_sm120_tls_handshake.csv) · [RTT](v8_sm120_tls_rtt.csv) | 保留三路对照与定时投递 RTT |
+| 跨代：传输与核耗时显著改善，端到端受共享宿主限制 | 同测量路径 B=128：H2D 44.3→10.1 µs（A，−77%），D2H 41.1→7.7 µs（−81%），核耗时 A 97.9→54.1 µs（−45%）、C 1324→69.6 µs（−95%）。但 4 核 CPU 基线绝对吞吐仅约归档 WSL2 的 0.45 倍（A 组 Steady/5 ms 40 对 88 k/s）。 [跨代图](figures_sm120/fig7_arch_scaling_sm89_vs_sm120.pdf) · [RTT 图](figures_sm120/fig6_tls_rtt.pdf) | GPU 侧跨代收益成立；绝对端到端吞吐不可跨宿主直接比较 |
+| 移植性：官方库与计数器权限 | cuPQC-PK 0.6.0 不支持 `sm_120`，`CUPQC_ROOT` 为空，Fig 5 同库对照与系统栈消融缺件。宿主机 `RmProfilingAdminOnly: 1` 且容器无 `CAP_SYS_ADMIN`，`ncu` 返回 `ERR_NVGPUCTRPERM`，按 `--ncu-fallback` 记录回退。 | 缺件如实标注；真实计数器需特权容器 |
+
+### 本轮对运行器的改动
+
+- `bench_hybrid_overlap` 新增 `--probe-batch N`：仅用于冻结矩阵外的探索性批量，标准路径与 `--batch` 校验保持不变。
+- `bench_tls_handshake` 的 `--rtt-ms` 不再强制 `--cupqc-model`，无 SDK 时只比较 native 与 `cuda_v2` 三模式；`--system-stack` 仍要求厂商模型。
+- `run_arch_suite.py`：`--ncu-fallback`、`--probe-batches`、无 SDK 时的 RTT 阶段、按组合并的 `stage_events`、CMake 架构校验。
+- `generate_paper_figures.py`：`tls_rtt.csv` 单独存在时不再误判为部分系统栈数据。
+- 新增 `scripts/generate_sm120_figures.py`（Fig 6 RTT、Fig 7 跨代）与 `scripts/summarize_sm120.py`（数据总表重算）。

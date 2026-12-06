@@ -108,7 +108,13 @@ def system_inputs(results, tag, required=False):
     missing = [path.name for path in paths.values() if not path.is_file()]
     if not missing:
         return paths
-    if required or len(missing) < len(paths):
+    if required:
+        raise ValueError(f"missing {tag} V8 inputs: {', '.join(missing)}")
+    # tls_rtt.csv is also produced by the portable native-versus-HyKEM path, so
+    # it can exist on its own on a host without a cuPQC system-stack run. Only
+    # a genuinely partial system-stack set is an error.
+    stacked = [name for name in missing if name != SYSTEM_FILES["rtt"]]
+    if stacked and len(stacked) < len(paths) - 1:
         raise ValueError(f"missing {tag} V8 inputs: {', '.join(missing)}")
     return None
 

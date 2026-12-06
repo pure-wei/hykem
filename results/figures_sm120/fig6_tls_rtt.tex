@@ -1,0 +1,14 @@
+% TLS 1.3 handshake and server-negotiation p99 versus injected RTT on RTX 5090 (sm_120, hykem_async_tls_sla).
+% In the preamble use \usepackage{booktabs}.
+\begin{tabular}{llrrr}
+\toprule
+Group & RTT (ms) & handshake p99 (ms) & negotiation p99 (ms) & share (\%) \\
+\midrule
+A & 0 & 21.29 & 7.64 & 35.9 \\
+A & 1 & 22.04 & 5.97 & 27.1 \\
+A & 10 & 34.91 & 3.02 & 8.6 \\
+B & 0 & 22.70 & 7.84 & 34.5 \\
+B & 1 & 23.09 & 6.04 & 26.1 \\
+B & 10 & 37.83 & 4.77 & 12.6 \\
+\bottomrule
+\end{tabular}

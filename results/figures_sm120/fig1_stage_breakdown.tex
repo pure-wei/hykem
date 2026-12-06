@@ -1,0 +1,29 @@
+% Hybrid Graph phase intervals
+% HyKEM inputs v8_sm120. In the preamble use \usepackage{booktabs}.
+% First table uses microseconds. T_x and T_g overlap.
+\begin{tabular}{lrrrrrrr}
+\toprule
+Group & $B$ & $T_{pre}$ & $T_x$ & $T_g$ & $T_k$ & $T_{post}$ & Wall p50 \\
+\midrule
+A & 16 & 4.04 & 1010.66 & 67.80 & 58.20 & 33.00 & 1177.14 \\
+A & 64 & 11.10 & 1399.37 & 67.75 & 128.87 & 39.38 & 1576.65 \\
+A & 128 & 27.29 & 2215.75 & 74.89 & 257.28 & 63.87 & 2560.91 \\
+B & 16 & 2.86 & 726.05 & 64.63 & 32.92 & 20.20 & 814.98 \\
+B & 64 & 14.39 & 1459.17 & 69.13 & 131.01 & 42.10 & 1647.09 \\
+B & 128 & 28.10 & 2861.52 & 75.03 & 258.62 & 70.43 & 3216.15 \\
+C & 16 & 3.89 & 7607.35 & 83.24 & 36.01 & 28.72 & 5450.93 \\
+C & 64 & 19.46 & 21651.50 & 88.83 & 131.29 & 52.55 & 21290.10 \\
+C & 128 & 38.70 & 42662.20 & 96.76 & 256.97 & 75.18 & 42531.60 \\
+\bottomrule
+\end{tabular}
+
+% GPU values are microseconds (percent of device interval).
+\begin{tabular}{lrrrrrrrr}
+\toprule
+Group & $B$ & Replays & Hash & MatrixGen & Noise & NTT-Fused & Remainder & Total \\
+\midrule
+A & 128 & 48 & 26.43 (30.7) & 17.79 (20.7) & 6.14 (7.1) & 7.59 (8.8) & 28.08 (32.6) & 86.05 \\
+B & 128 & 48 & 26.55 (31.0) & 17.34 (20.2) & 6.14 (7.2) & 7.61 (8.9) & 28.03 (32.7) & 85.68 \\
+C & 128 & 48 & 32.46 (31.8) & 23.38 (22.9) & 6.13 (6.0) & 8.85 (8.7) & 31.26 (30.6) & 102.07 \\
+\bottomrule
+\end{tabular}
