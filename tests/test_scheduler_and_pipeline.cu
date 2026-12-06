@@ -217,6 +217,32 @@ void check_cpu_dispatch(CpuWorkers& workers, GpuBackend& gpu, const Bytes& share
     require(completed == workers.size(), "missing CPU fallback completion");
 }
 
+void check_cpu_only_deadlines(CpuWorkers& workers, GpuBackend& gpu, const Bytes& share) {
+    auto opts = options(SchedulingPolicy::sla_hybrid);
+    opts.max_wait_us = 250;
+    opts.planning_sla_us = 1'000;
+    opts.gpu_reserve_us = 850;
+    HybridScheduler scheduler(workers, &gpu, model(), opts);
+    unsigned completed = 0;
+    const auto run = [&](CompletionStatus status, SchedulerTime planned) {
+        return scheduler.submit(gpu.group(), share, planned, [&, status](ScheduledResult result) {
+            require(!result.token && result.status == status, "CPU-only route changed a deadline or cancellation");
+            require(result.result.has_value() == (status == CompletionStatus::success),
+                    "CPU-only route returned an incomplete or expired result");
+            ++completed;
+        });
+    };
+    run(CompletionStatus::success, Clock::now());
+    run(CompletionStatus::timed_out, Clock::now() - std::chrono::seconds(2));
+    scheduler.drain();
+    const auto cancelled = run(CompletionStatus::cancelled, Clock::now());
+    require(scheduler.cancel(cancelled), "pending CPU-only request could not be cancelled");
+    run(CompletionStatus::success, Clock::now());
+    scheduler.drain();
+    require(completed == 4 && scheduler.stats().cpu_requests == 2 && scheduler.stats().gpu_requests == 0 &&
+            scheduler.outstanding() == 0, "CPU-only dispatch did not promptly retire pending work");
+}
+
 void check_cooperative_cpu(CpuWorkers& workers, GpuBackend& gpu, const Bytes& share) {
     using namespace std::chrono_literals;
     auto settings = options(SchedulingPolicy::sla_hybrid);
@@ -299,6 +325,7 @@ int main(int argc, char** argv) {
             check_timeout_and_fallback(workers, gpu, public_key.share);
             check_ready_batch_after_grouping_window(workers, gpu, public_key.share);
             check_cpu_dispatch(workers, gpu, public_key.share);
+            check_cpu_only_deadlines(workers, gpu, public_key.share);
             check_cooperative_cpu(workers, gpu, public_key.share);
             check_tls(workers, gpu, argv[1]);
         }

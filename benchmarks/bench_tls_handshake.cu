@@ -8,6 +8,7 @@
 #include <ctime>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -22,11 +23,11 @@ constexpr auto deadline = 10s;
 
 
 struct Options {
-    std::string group, model, output;
+    std::string group, model, cupqc_model, output;
     std::string certs = HYKEM_CERT_DIR;
     std::string cpus = "0,2,4,6";
     unsigned connections = 512;
-    std::vector<unsigned> concurrency{64, 128, 256};
+    std::vector<unsigned> concurrency;
     unsigned rounds = 5;
     unsigned batch = 16;
     unsigned max_wait_us = 250;
@@ -61,6 +62,7 @@ Options parse_options(int argc, char** argv) {
         const std::string value = argv[i];
         if (flag == "--group") options.group = value;
         else if (flag == "--model") options.model = value;
+        else if (flag == "--cupqc-model") options.cupqc_model = value;
         else if (flag == "--output") options.output = value;
         else if (flag == "--certs") options.certs = value;
         else if (flag == "--cpus") options.cpus = value;
@@ -74,6 +76,10 @@ Options parse_options(int argc, char** argv) {
     }
     if (options.group.empty() || options.model.empty() || options.max_wait_us > options.planning_sla_us) {
         throw std::invalid_argument("require --group and --model with hold time within the planning SLA");
+    }
+    if (options.concurrency.empty()) {
+        options.concurrency = {64, 128};
+        if (options.cupqc_model.empty()) options.concurrency.push_back(256);
     }
     for (const auto concurrency : options.concurrency) {
         if (concurrency < worker_count || concurrency > options.connections || options.batch > concurrency) {
@@ -128,13 +134,15 @@ std::uint64_t worker_cpu_ns(const CpuWorkers& workers) {
     return current_thread_cpu_ns() + workers.background_cpu_ns();
 }
 
-enum class Mode { native, fixed, sla };
+enum class Mode { native, fixed, sla, sla_cuda_v2, sla_cupqc };
 
 const char* mode_name(Mode mode) {
     switch (mode) {
         case Mode::native: return "native_openssl_tls";
         case Mode::fixed: return "hykem_async_tls_fixed";
         case Mode::sla: return "hykem_async_tls_sla";
+        case Mode::sla_cuda_v2: return "hykem_async_tls_sla_cuda_v2";
+        case Mode::sla_cupqc: return "hykem_async_tls_sla_cupqc";
     }
     throw std::invalid_argument("unknown TLS measurement mode");
 }
@@ -219,7 +227,7 @@ void write_round(std::ostream& out, const Options& options, Mode mode, unsigned 
         << ",\"" << options.cpus << "\"," << result.tls.async_resumes << ',' << result.tls.idle_waits
         << ',' << result.tls.progress_cpu_ns / (1000.0 * result.tls.completed) << ',' << result.scheduler.cpu_requests
         << ',' << worker_count << ',' << (mode == Mode::native ? 0 : options.max_wait_us)
-        << ',' << (mode == Mode::sla ? options.planning_sla_us : 0)
+        << ',' << (mode == Mode::native || mode == Mode::fixed ? 0 : options.planning_sla_us)
         << ',' << result.process_cpu_us / result.tls.completed << '\n';
 }
 
@@ -228,8 +236,8 @@ void write_round(std::ostream& out, const Options& options, Mode mode, unsigned 
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
-            std::cout << "Usage: taskset -c 0,2,4,6 bench_tls_handshake --group GROUP --model YAML [--output CSV] "
-                         "[--cpus 0,2,4,6] [--certs DIR] [--connections 512] [--concurrency 64,128,256] "
+            std::cout << "Usage: taskset -c 0,2,4,6 bench_tls_handshake --group GROUP --model YAML [--cupqc-model YAML] "
+                         "[--output CSV] [--cpus 0,2,4,6] [--certs DIR] [--connections 512] [--concurrency 64,128,256] "
                          "[--rounds 5] [--batch 16] [--max-wait-us 250] [--planning-sla-us 5000]\n";
             return 0;
         }
@@ -237,6 +245,13 @@ int main(int argc, char** argv) {
         const auto group = parse_group(options.group);
         const auto model = CostModel::load(options.model);
         model.covering(options.batch);
+        std::optional<CostModel> cupqc_model;
+        if (!options.cupqc_model.empty()) {
+            cupqc_model = CostModel::load(options.cupqc_model);
+            if (cupqc_model->arch != model.arch || cupqc_model->buckets() != model.buckets()) {
+                throw std::invalid_argument("--model and --cupqc-model must have the same architecture and buckets");
+            }
+        }
         const auto cpus = check_affinity(options.cpus);
         options.cpus = affinity_label(cpus);
         int device = 0;
@@ -250,6 +265,8 @@ int main(int argc, char** argv) {
         const TlsBioContexts contexts(options.group, options.certs);
         CpuWorkers workers(cpus);
         GpuBackend gpu(GpuImplementation::cuda_v2, model.buckets(), false, group);
+        std::optional<GpuBackend> cupqc;
+        if (cupqc_model) cupqc.emplace(GpuImplementation::cupqc_async, model.buckets(), false, group);
 
         std::ofstream file;
         if (!options.output.empty()) {
@@ -267,9 +284,13 @@ int main(int argc, char** argv) {
         const auto measure = [&](Mode mode, unsigned connections, unsigned concurrency) {
             if (mode == Mode::native) return native_round(contexts, workers, connections, concurrency);
             const auto policy = mode == Mode::fixed ? SchedulingPolicy::fixed_batch_gpu : SchedulingPolicy::sla_hybrid;
+            if (mode == Mode::sla_cupqc) {
+                return async_round(contexts, workers, *cupqc, *cupqc_model, group, options, connections, concurrency, policy);
+            }
             return async_round(contexts, workers, gpu, model, group, options, connections, concurrency, policy);
         };
-        constexpr std::array modes{Mode::native, Mode::fixed, Mode::sla};
+        const auto modes = cupqc_model ? std::array{Mode::native, Mode::sla_cuda_v2, Mode::sla_cupqc}
+                                       : std::array{Mode::native, Mode::fixed, Mode::sla};
         for (const auto concurrency : options.concurrency) {
             for (const auto mode : modes) measure(mode, concurrency, concurrency);
             for (unsigned round = 1; round <= options.rounds; ++round) {

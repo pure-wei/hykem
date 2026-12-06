@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the four HyKEM paper figures and matching booktabs fragments from one run."""
+"""Render the HyKEM paper figures and matching booktabs fragments from one run."""
 
 import argparse
 import csv
@@ -43,6 +43,18 @@ FILES = {
     "tls": "tls_handshake.csv",
     **{group: f"group_{group.lower()}_ncu_events.csv" for group in GROUPS},
 }
+CUPQC_FILES = {
+    "events": "cupqc_events.csv",
+    "closed": "cupqc_overlap.csv",
+    "open": "cupqc_open_loop.csv",
+    "tls": "cupqc_tls.csv",
+}
+CUPQC_ROUTES = ("CPU", "HyKEM (cuda_v2)", "HyKEM (cuPQC)")
+CUPQC_IMPLS = ("cuda_v2", "cupqc_async")
+CUPQC_CLOSED = ((CPU, "liboqs_avx2"), *((GRAPH, impl) for impl in CUPQC_IMPLS))
+CUPQC_POLICIES = (CPU, "sla_hybrid_cuda_v2", "sla_hybrid_cupqc")
+CUPQC_TLS = ("native_openssl_tls", "hykem_async_tls_sla_cuda_v2", "hykem_async_tls_sla_cupqc")
+CUPQC_WORKLOADS = ("Closed\nB=128", "Steady\n5 ms", "Burst\n5 ms", "TLS\n128")
 
 
 def input_files(results, arch, revision):
@@ -61,6 +73,28 @@ def input_files(results, arch, revision):
         if revision:
             raise ValueError(f"missing {tag} inputs: {', '.join(missing)}")
     raise ValueError(f"no complete {arch} result set in {results}")
+
+
+def cupqc_inputs(results, tag, required=False):
+    paths = {key: results / f"{tag}_{name}" for key, name in CUPQC_FILES.items()}
+    missing = [path.name for path in paths.values() if not path.is_file()]
+    if not missing:
+        return paths
+    if required or len(missing) < len(paths):
+        raise ValueError(f"missing {tag} cuPQC inputs: {', '.join(missing)}")
+    return None
+
+
+def latest_cupqc_tag(results, arch):
+    suffix = arch.replace("_", "")
+    pattern = re.compile(rf"(v(\d+)_{suffix})_cupqc_events\.csv")
+    matches = [pattern.fullmatch(path.name) for path in results.glob(f"v*_{suffix}_cupqc_events.csv")]
+    tags = sorted((match for match in matches if match), key=lambda match: int(match[2]), reverse=True)
+    for match in tags:
+        tag = match[1]
+        if all((results / f"{tag}_{name}").is_file() for name in CUPQC_FILES.values()):
+            return tag
+    raise ValueError(f"no complete {arch} cuPQC comparison in {results}")
 
 
 def read_csv(path, fields):
@@ -217,6 +251,120 @@ def tls_data(path):
                     mid(rows, "handshakes_per_s", positive=True), negotiation,
                     mid(rows, "cpu_us_per_handshake", positive=True), mid(rows, "process_cpu_us_per_handshake", positive=True),
                 )
+    return result
+
+
+def cupqc_events(path):
+    fields = ("group", "implementation", "batch", "replay", "kernel_us", "workspace_bytes_per_request",
+              "cpu_affinity")
+    index = defaultdict(dict)
+    masks = set()
+    for row in read_csv(path, fields):
+        key = row["group"], int(row["batch"]), row["implementation"]
+        if key[0] not in GROUPS.values() or key[1] not in BUCKETS or key[2] not in CUPQC_IMPLS:
+            raise ValueError(f"{path}: unexpected CUDA Event workload in {key}")
+        masks.add(row["cpu_affinity"])
+        insert(index, key, int(row["replay"]), row)
+    if len(masks) != 1 or len(next(iter(masks)).split(",")) != 4:
+        raise ValueError(f"{path}: cuPQC comparison requires one four-core mask")
+    result = {}
+    for letter, group in GROUPS.items():
+        for batch in BUCKETS:
+            count = len(index[group, batch, CUPQC_IMPLS[0]])
+            if count < 2:
+                raise ValueError(f"{path}: expected multiple CUDA Event replays for {group}, B={batch}")
+            for impl in CUPQC_IMPLS:
+                samples = rounds(index, (group, batch, impl), count)
+                workspace = {number(row, "workspace_bytes_per_request") for row in samples}
+                if len(workspace) != 1:
+                    raise ValueError(f"{path}: varying workspace for {group}, B={batch}, {impl}")
+                result[letter, batch, impl] = mid(samples, "kernel_us", positive=True), workspace.pop(), count
+    return result, masks.pop()
+
+
+def cupqc_closed(path, affinity):
+    fields = ("group", "path", "implementation", "batch", "round", "batches", "cpu_affinity",
+              "requests_per_s", "p99_us")
+    index = defaultdict(dict)
+    for row in read_csv(path, fields):
+        route = row["path"], row["implementation"]
+        key = row["group"], int(row["batch"]), route
+        if key[0] not in GROUPS.values() or key[1] not in BUCKETS or route not in CUPQC_CLOSED:
+            raise ValueError(f"{path}: unexpected closed workload in {key}")
+        if row["cpu_affinity"] != affinity or int(row["batches"]) <= 0:
+            raise ValueError(f"{path}: different CPU mask or invalid sample count")
+        insert(index, key, int(row["round"]), row)
+    result = {}
+    for letter, group in GROUPS.items():
+        for batch in BUCKETS:
+            routes = [rounds(index, (group, batch, route), 7) for route in CUPQC_CLOSED]
+            if any(len({row["batches"] for row in trial}) != 1 for trial in zip(*routes)):
+                raise ValueError(f"{path}: unmatched batch counts for {group}, B={batch}")
+            if batch == 128:
+                for label, samples in zip(CUPQC_ROUTES, routes):
+                    result[letter, label] = mid(samples, "requests_per_s", positive=True), mid(samples, "p99_us"), None
+    return result
+
+
+def cupqc_open(path, arch, affinity):
+    fields = ("arch", "group", "scenario", "sla_us", "policy", "target_rate", "round", "sustainable",
+              "goodput", "p99_us", "cpu_affinity")
+    index = defaultdict(dict)
+    rates = defaultdict(set)
+    for row in read_csv(path, fields):
+        group, scene, sla, policy = row["group"], row["scenario"], int(row["sla_us"]), row["policy"]
+        key = group, scene, sla, policy
+        if (row["arch"] != arch or group not in GROUPS.values() or scene not in SCENARIOS
+                or sla not in SLAS or policy not in CUPQC_POLICIES):
+            raise ValueError(f"{path}: unexpected open-loop workload in {key}")
+        if row["cpu_affinity"] != affinity:
+            raise ValueError(f"{path}: different CPU mask in {key}")
+        rate = int(row["target_rate"])
+        if rate <= 0 or row["sustainable"] not in ("0", "1") or (row["sustainable"] == "1"
+                and (number(row, "p99_us", positive=True) > sla or number(row, "goodput") <= 0)):
+            raise ValueError(f"{path}: inconsistent sustainability result in {row}")
+        rates[key].add(rate)
+        insert(index, (*key, rate), int(row["round"]), row)
+    result = {}
+    for letter, group in GROUPS.items():
+        for scene in SCENARIOS:
+            for sla in SLAS:
+                grid = rates[group, scene, sla, CPU]
+                if not grid:
+                    raise ValueError(f"{path}: missing offered-rate grid for {group}, {scene}, {sla} µs")
+                for label, policy in zip(CUPQC_ROUTES, CUPQC_POLICIES):
+                    key = group, scene, sla, policy
+                    if rates[key] != grid:
+                        raise ValueError(f"{path}: non-matching offered-rate grid for {key}")
+                    best = None
+                    for rate in sorted(grid):
+                        samples = rounds(index, (*key, rate), 3)
+                        if all(row["sustainable"] == "1" for row in samples):
+                            best = mid(samples, "goodput"), mid(samples, "p99_us"), rate
+                    result[letter, scene, sla, label] = best
+    return result
+
+
+def cupqc_tls(path, affinity):
+    fields = ("group", "mode", "round", "concurrency", "connections", "cpu_affinity", "workers",
+              "handshakes_per_s", "p99_us")
+    index = defaultdict(dict)
+    for row in read_csv(path, fields):
+        key = row["group"], int(row["concurrency"]), row["mode"]
+        if key[0] not in GROUPS.values() or key[1] not in CONCURRENCIES or key[2] not in CUPQC_TLS:
+            raise ValueError(f"{path}: unexpected TLS workload in {key}")
+        if int(row["connections"]) < key[1] or row["cpu_affinity"] != affinity or int(row["workers"]) != 4:
+            raise ValueError(f"{path}: different CPU budget or invalid connection count for {key}")
+        insert(index, key, int(row["round"]), row)
+    result = {}
+    for letter, group in GROUPS.items():
+        for concurrency in (64, 128):
+            routes = [rounds(index, (group, concurrency, mode), 5) for mode in CUPQC_TLS]
+            if len({row["connections"] for route in routes for row in route}) != 1:
+                raise ValueError(f"{path}: unmatched TLS connection counts for {group}, C={concurrency}")
+            if concurrency == 128:
+                for label, samples in zip(CUPQC_ROUTES, routes):
+                    result[letter, label] = mid(samples, "handshakes_per_s", positive=True), mid(samples, "p99_us"), None
     return result
 
 
@@ -458,12 +606,85 @@ def figure_tls(out, tag, data):
          + booktabs(["Group", "Concurrent", "Route", "Handshake/s", "Negotiation share", "Worker CPU", "Process CPU"], table), title, tag)
 
 
+def figure_cupqc(out, tag, events, closed, arrivals, tls, affinity):
+    title = "HyKEM CUDA and NVIDIA cuPQC"
+    figure = plt.figure(figsize=(12.0, 9.2), layout="constrained")
+    grid = figure.add_gridspec(4, 2, height_ratios=(1, 1, 1, 0.17), width_ratios=(1, 1.35))
+    figure.suptitle(title)
+    kernel_table, end_to_end_table = [], []
+    figure_has_gaps = False
+    for i, (letter, group) in enumerate(GROUPS.items()):
+        kernel = figure.add_subplot(grid[i, 0])
+        axes_style(kernel)
+        for impl, marker, color in zip(CUPQC_IMPLS, ("o", "s"), POLICY_COLORS[1:]):
+            values = [events[letter, batch, impl][0] for batch in BUCKETS]
+            kernel.plot(BUCKETS, values, marker=marker, markersize=4, color=color)
+        for batch in BUCKETS:
+            custom, vendor = (events[letter, batch, impl] for impl in CUPQC_IMPLS)
+            kernel_table.append([letter, batch, custom[2], f"{custom[0]:.2f}", f"{vendor[0]:.2f}",
+                                 f"{custom[1]:g}", f"{vendor[1]:g}"])
+        workspaces = [events[letter, 128, impl][1] / 1024 for impl in CUPQC_IMPLS]
+        rank = 1024 if group.endswith("1024") else 768
+        kernel.set_title(f"Group {letter} · ML-KEM-{rank}\n"
+                         f"Workspace at B=128: {workspaces[0]:.2f} / {workspaces[1]:.2f} KiB per request",
+                         loc="left", fontsize=9.5)
+        kernel.set(xscale="log", ylabel="CUDA Event kernel interval (µs)")
+        kernel.set_xticks(BUCKETS, BUCKETS)
+        kernel.xaxis.set_minor_formatter(NullFormatter())
+        if i == len(GROUPS) - 1:
+            kernel.set_xlabel("Batch size")
+
+        workload = figure.add_subplot(grid[i, 1])
+        axes_style(workload)
+        positions = np.arange(len(CUPQC_WORKLOADS))
+        width = 0.24
+        for j, (label, color) in enumerate(zip(CUPQC_ROUTES, POLICY_COLORS)):
+            points = (closed[letter, label], arrivals[letter, "Steady", 5000, label],
+                      arrivals[letter, "Burst", 5000, label], tls[letter, label])
+            offsets = positions + (j - 1) * width
+            throughput = [sample[0] / 1000 if sample else math.nan for sample in points]
+            workload.bar(offsets, throughput, width=width * 0.94, color=color, label=label)
+            unavailable = [x for x, sample in zip(offsets, points) if sample is None]
+            if unavailable:
+                figure_has_gaps = True
+                workload.scatter(unavailable, np.zeros(len(unavailable)), marker="x", color=color,
+                                 clip_on=False, zorder=4)
+            for name, sample in zip(CUPQC_WORKLOADS, points):
+                values = ["--", "--", "--"]
+                if sample:
+                    rate, p99, offered = sample
+                    values = [f"{rate:.0f}", f"{p99:.1f}", str(offered) if offered else "--"]
+                end_to_end_table.append([letter, name.replace("\n", " "), label.replace("_", r"\_"), *values])
+        workload.set(title=f"Group {letter} · end-to-end", ylabel="Successful operations/s (×10³)", ylim=(0, None))
+        workload.set_xticks(positions, CUPQC_WORKLOADS)
+
+    handles, _ = workload.get_legend_handles_labels()
+    legend_panel(figure.add_subplot(grid[-1, :]), handles, len(CUPQC_ROUTES))
+    affinity_line = f"{tag} · CPU affinity {affinity}. Workspace lists cuda_v2 / cuPQC."
+    open_method = "Open-loop bars use the highest tested offered rate passing all three trials."
+    if figure_has_gaps:
+        open_method += " × marks a route with no qualifying rate."
+    figure.supxlabel(f"{affinity_line}\n{open_method}", fontsize=9)
+
+    tex = "\n\n".join((
+        "% CUDA Event kernel medians in microseconds. Workspace is device scratch bytes per request.",
+        booktabs(["Group", "$B$", "Replays", r"cuda\_v2 ($\mu$s)", r"cuPQC ($\mu$s)", r"cuda\_v2 (B)", "cuPQC (B)"],
+                 kernel_table),
+        "% Closed-batch medians use seven rounds and TLS medians use five. Open-loop goodput and p99\n"
+        "% use three rounds at the highest tested offered rate passing sustainability and the SLA in every round.",
+        booktabs(["Group", "Workload", "Route", "Operations/s", r"p99 ($\mu$s)", "Offered/s"], end_to_end_table),
+    ))
+    save(figure, out / "fig5_cupqc_comparison", tex, title, tag)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results-dir", type=Path, default=Path("results"))
     parser.add_argument("--arch", choices=("sm_89", "sm_120"), required=True)
     parser.add_argument("--out-dir", type=Path)
     parser.add_argument("--revision", help="exact revision prefix, e.g. v6 (defaults to latest complete results)")
+    parser.add_argument("--cupqc-only", action="store_true",
+                        help="render Fig 5 from the four paired cuPQC CSVs without requiring Figs 1–4 inputs")
     parser.add_argument("--full-offload-csv", type=Path, help="independent full-offload run with its paired CPU rows")
     parser.add_argument("--batches", type=int, choices=BUCKETS, nargs="+", default=(16, 64, 128),
                         help="representative batches for the host stages in Fig 1")
@@ -474,30 +695,46 @@ def main():
         parser.error("--revision requires v followed by a number")
     if len(set(args.batches)) != len(args.batches):
         parser.error("--batches must be distinct")
+    if args.cupqc_only and args.full_offload_csv:
+        parser.error("--full-offload-csv applies to Fig 2")
 
-    tag, inputs = input_files(args.results_dir, args.arch, args.revision)
-    closed, affinity = closed_data(inputs["closed"])
-    events = stages_data(inputs, args.diagnostic_batch)
-    arrivals = open_data(inputs["open"], args.arch)
-    tls = tls_data(inputs["tls"])
-    full = None
-    if args.full_offload_csv:
-        match = re.search(r"(?:^|_)sm_?(\d+)(?:_|\.|$)", args.full_offload_csv.name)
-        if match and f"sm_{match[1]}" != args.arch:
-            raise ValueError("full-offload CSV architecture differs from --arch")
-        full, full_affinity = closed_data(args.full_offload_csv, main_run=False)
-        if len(affinity.split(",")) != len(full_affinity.split(",")):
-            raise ValueError("full-offload CPU core budget differs from the main run")
+    if args.cupqc_only:
+        tag = (f"{args.revision}_{args.arch.replace('_', '')}" if args.revision
+               else latest_cupqc_tag(args.results_dir, args.arch))
+    else:
+        tag, inputs = input_files(args.results_dir, args.arch, args.revision)
+        closed, affinity = closed_data(inputs["closed"])
+        events = stages_data(inputs, args.diagnostic_batch)
+        arrivals = open_data(inputs["open"], args.arch)
+        tls = tls_data(inputs["tls"])
+        full = None
+        if args.full_offload_csv:
+            match = re.search(r"(?:^|_)sm_?(\d+)(?:_|\.|$)", args.full_offload_csv.name)
+            if match and f"sm_{match[1]}" != args.arch:
+                raise ValueError("full-offload CSV architecture differs from --arch")
+            full, full_affinity = closed_data(args.full_offload_csv, main_run=False)
+            if len(affinity.split(",")) != len(full_affinity.split(",")):
+                raise ValueError("full-offload CPU core budget differs from the main run")
+    paired_inputs = cupqc_inputs(args.results_dir, tag, required=args.cupqc_only)
+    if paired_inputs:
+        paired_events, paired_affinity = cupqc_events(paired_inputs["events"])
+        paired_closed = cupqc_closed(paired_inputs["closed"], paired_affinity)
+        paired_arrivals = cupqc_open(paired_inputs["open"], args.arch, paired_affinity)
+        paired_tls = cupqc_tls(paired_inputs["tls"], paired_affinity)
 
     out = args.out_dir or args.results_dir / ("figures_" + args.arch.replace("_", ""))
     out.mkdir(parents=True, exist_ok=True)
     matplotlib.rcParams.update({"font.size": 9, "axes.spines.right": False, "axes.spines.top": False,
                                 "pdf.fonttype": 42, "axes.titleweight": "bold", "legend.fontsize": 8.5})
-    figure_stages(out, tag, closed, events, tuple(sorted(args.batches)), args.diagnostic_batch)
-    figure_speedup(out, tag, closed, full)
-    figure_open(out, tag, arrivals)
-    figure_tls(out, tag, tls)
-    print(f"{tag} → {out} (four figures, each with PDF, PNG, and LaTeX)")
+    if not args.cupqc_only:
+        figure_stages(out, tag, closed, events, tuple(sorted(args.batches)), args.diagnostic_batch)
+        figure_speedup(out, tag, closed, full)
+        figure_open(out, tag, arrivals)
+        figure_tls(out, tag, tls)
+    if paired_inputs:
+        figure_cupqc(out, tag, paired_events, paired_closed, paired_arrivals, paired_tls, paired_affinity)
+    count = "Fig 5" if args.cupqc_only else ("Figs 1–5" if paired_inputs else "Figs 1–4")
+    print(f"{tag} → {out} ({count}, PDF, PNG, and LaTeX)")
 
 
 if __name__ == "__main__":

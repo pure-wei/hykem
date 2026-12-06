@@ -194,7 +194,8 @@ GpuRequest GpuBackend::submit_batch_impl(std::uint64_t id, const unsigned char* 
         throw std::invalid_argument("invalid ML-KEM batch input");
     }
     const auto validate_start = Clock::now();
-    if (batch_->implementation >= GpuImplementation::cuda_v2_validate) {
+    if (batch_->implementation == GpuImplementation::cupqc_async ||
+        batch_->implementation >= GpuImplementation::cuda_v2_validate) {
         validate_mlkem_batch(batch_->group, ek, actual);
     } else {
         for (unsigned i = 0; i < actual; ++i) {
@@ -404,6 +405,44 @@ bool GpuBackend::cleanup_ready(GpuRequest request) const {
     if (status == cudaErrorNotReady) return false;
     require_cuda(status, "poll batch cleanup");
     return true;
+}
+
+std::size_t GpuBackend::workspace_bytes_per_request() const noexcept {
+    return batch_ ? slots_[0].workspace_bytes / batch_->buckets.back() : 0;
+}
+
+bool GpuBackend::cupqc_available() {
+#ifdef HYKEM_HAVE_CUPQC
+    return true;
+#else
+    return false;
+#endif
+}
+
+void gpu_encapsulate([[maybe_unused]] Group group,
+                     [[maybe_unused]] const unsigned char* public_key,
+                     [[maybe_unused]] std::size_t public_key_bytes,
+                     [[maybe_unused]] unsigned char* ciphertext,
+                     [[maybe_unused]] std::size_t ciphertext_bytes,
+                     std::array<unsigned char, 32>& shared_secret) {
+    OPENSSL_cleanse(shared_secret.data(), shared_secret.size());
+#ifdef HYKEM_HAVE_CUPQC
+    const auto& parameters = spec(group);
+    if (public_key == nullptr || ciphertext == nullptr || public_key_bytes != parameters.kem_public_bytes ||
+        ciphertext_bytes != parameters.kem_ciphertext_bytes) {
+        throw std::invalid_argument("inconsistent ML-KEM buffer lengths");
+    }
+    try {
+        GpuBackend backend(GpuImplementation::cupqc_async, {1}, false, group);
+        const auto batch = backend.submit_batch(0, public_key, public_key_bytes, 1, GpuExecution::eager);
+        backend.wait_batch(batch, ciphertext, ciphertext_bytes, shared_secret.data(), shared_secret.size());
+    } catch (...) {
+        OPENSSL_cleanse(shared_secret.data(), shared_secret.size());
+        throw;
+    }
+#else
+    throw std::logic_error("GPU ML-KEM requires the cuPQC-PK SDK");
+#endif
 }
 
 }  // namespace hykem

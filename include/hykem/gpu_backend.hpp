@@ -34,7 +34,7 @@ inline constexpr const char* gpu_implementation_name(GpuImplementation implement
     return "unknown";
 }
 inline constexpr bool uses_compact_transport(GpuImplementation implementation) {
-    return implementation != GpuImplementation::cuda_baseline && implementation != GpuImplementation::cupqc_async;
+    return implementation != GpuImplementation::cuda_baseline;
 }
 enum class GpuExecution { eager, graph };
 
@@ -159,6 +159,8 @@ public:
     bool slot_is_clean(GpuRequest completed) const;
     std::size_t device_bytes() const;
     std::size_t pinned_bytes() const;
+    // Global device scratch per admitted request, excluding slot input/output.
+    std::size_t workspace_bytes_per_request() const noexcept;
     static bool cupqc_available();
 
 private:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, verify, calibrate and measure HyKEM V6 on Linux."""
+"""Build, verify, calibrate and measure HyKEM V7 on Linux."""
 
 import argparse
 import csv
@@ -143,6 +143,53 @@ def merge(sources, destination, expected_per_group):
     return rows
 
 
+def cupqc_comparison(build, out, costs, tag, arch, cpus, certs, closed_config, open_config, frozen, env):
+    pinned = ("taskset", "-c", cpus)
+    python = (sys.executable, ROOT / "scripts" / "calibrate_v3_costs.py")
+    files = defaultdict(list)
+    with tempfile.TemporaryDirectory(prefix=f"hykem-{tag}-cupqc-", dir=out) as work:
+        scratch = Path(work)
+        for key, group in GROUPS.items():
+            paths = {name: scratch / f"{key}_{name}.csv" for name in ("events", "overlap", "open_loop", "tls")}
+            common = (*pinned, build / "bench_hybrid_overlap", "--group", group, "--config", closed_config,
+                      "--backend", "cuda_v2", "--compare", "cupqc_async")
+            run(*common, "--compare-events", "--output", paths["events"], env=env)
+            run(*common, "--graph-only", "--output", paths["overlap"], env=env)
+            models = {}
+            for backend in ("cuda_v2", "cupqc_async"):
+                models[backend] = costs / f"cost_model_{tag}_group_{key}_{backend}.yaml"
+                run(*python, "--arch", arch, "--group", group, "--backend", backend,
+                    "--input", paths["overlap"], "--output", models[backend], env=env)
+            effective_open = group_open_config(key, open_config, paths["overlap"],
+                                               out / f"{tag}_cupqc_group_{key}_open.conf", frozen)
+            model_args = ("--model", models["cuda_v2"], "--cupqc-model", models["cupqc_async"])
+            run(*pinned, build / "bench_open_loop", "--group", group, "--config", effective_open,
+                *model_args, "--output", paths["open_loop"], env=env)
+            run(*pinned, build / "bench_tls_handshake", "--group", group, *model_args,
+                "--certs", certs, "--cpus", cpus, "--concurrency", "64,128", "--output", paths["tls"], env=env)
+            for name, path in paths.items():
+                files[name].append(path)
+        for name, size in (("events", 672), ("overlap", 147), ("open_loop", 648), ("tls", 30)):
+            merge(files[name], out / f"{tag}_cupqc_{name}.csv", size)
+    archive = build / "libhykem_cupqc.a"
+    raw = output("cuobjdump", "--gpu-architecture", arch, "--dump-resource-usage", archive, env=env)
+    resource_log = out / f"{tag}_cupqc_cuda_resources.log"
+    resource_log.write_text(subprocess.run(["c++filt"], input=raw + "\n", text=True, stdout=subprocess.PIPE,
+                                           check=True).stdout.replace(str(build) + "/", ""))
+    record_event_resources(out, tag)
+
+
+def group_open_config(key, base, overlap, destination, frozen):
+    if key == "a":
+        return base
+    if not frozen:
+        return migration_config(overlap, base, destination)
+    old_config = (ROOT / "results" / f"v4_sm89_group_{key}_open.conf").read_text()
+    rates = re.search(r"(?m)^rates [^\n]+", old_config).group(0)
+    destination.write_text(re.sub(r"(?m)^rates [^\n]+", rates, base.read_text()))
+    return destination
+
+
 def mid(rows, field):
     return median(float(row[field]) for row in rows)
 
@@ -179,19 +226,135 @@ def resource_rows(log):
     return sorted(set(result), key=lambda row: (row[0], list(names.values()).index(row[1])))
 
 
+def cupqc_resource_rows(log):
+    return [("3" if category == "3" else "4", "Encaps", reg, stack, local, shared)
+            for category, reg, stack, shared, local in re.findall(
+                r"encapsulate_kernel[^\n]*?SecurityCategory(?:ILj|<)([35])[^\n]*\n\s*REG:(\d+) STACK:(\d+) SHARED:(\d+) LOCAL:(\d+)",
+                log.read_text())]
+
+
+def record_event_resources(out, tag):
+    fields = ("peak_registers_per_thread", "peak_stack_bytes", "peak_local_bytes_per_thread", "peak_shared_bytes_per_block")
+    resources = defaultdict(list)
+    for backend, records in (("cuda_v2", resource_rows(out / f"{tag}_cuda_resources.log")),
+                             ("cupqc_async", cupqc_resource_rows(out / f"{tag}_cupqc_cuda_resources.log"))):
+        for rank, _, *shape in records:
+            resources[rank, backend].append(tuple(map(int, shape)))
+    if set(resources) != {(rank, impl) for rank in ("3", "4") for impl in ("cuda_v2", "cupqc_async")}:
+        raise ValueError("missing cuobjdump records for a compared ML-KEM variant")
+    peaks = {key: dict(zip(fields, map(max, zip(*shapes)))) for key, shapes in resources.items()}
+    path = out / f"{tag}_cupqc_events.csv"
+    rows = read_rows(path)
+    for row in rows:
+        rank = "4" if row["group"] == GROUPS["c"] else "3"
+        row.update(peaks[rank, row["implementation"]])
+    with path.open("w", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
 def sustainable_points(index, group, scenario, sla, policy):
     return sorted((k[-1], rows) for k, rows in index.items() if k[:-1] == (group, scenario, sla, policy)
                   and len(rows) == 3 and all(r["sustainable"] == "1" for r in rows))
+
+
+def cupqc_report_lines(out, tag):
+    events, closed, arrivals, tls = (read_rows(out / f"{tag}_cupqc_{name}.csv")
+                                    for name in ("events", "overlap", "open_loop", "tls"))
+    lines = ["## NVIDIA cuPQC-PK matched comparison", "",
+             "Both GPU routes use the same AVX2 public-key check, host RNG, compact slot transfers, Graph replay and cleanup. "
+             "The closed and TLS treatments share a CPU control and rotate the run order.", "",
+             "| Group | Batch | Native kernel µs | cuPQC kernel µs | Native workspace B/request | cuPQC workspace B/request |",
+             "|---|---:|---:|---:|---:|---:|"]
+    backends = ("cuda_v2", "cupqc_async")
+    for label, group in GROUPS.items():
+        for batch in BUCKETS:
+            rows = [[r for r in events if (r["group"], int(r["batch"]), r["implementation"]) == (group, batch, backend)]
+                    for backend in backends]
+            kernel = [f"{mid(r, 'kernel_us'):.2f}" for r in rows]
+            workspace = [f"{mid(r, 'workspace_bytes_per_request'):.0f}" for r in rows]
+            lines.append("| " + " | ".join((label.upper(), str(batch), *kernel, *workspace)) + " |")
+    lines.extend(["", "The kernel column is the median CUDA Event interval over 48 isolated Graph replays. "
+                  "Workspace excludes transfers and counts global scratch allocated per bucket entry.", "",
+                  "| Variant | Stage | REG/thread | STACK B | LOCAL B | SHARED B/block |",
+                  "|---|---|---:|---:|---:|---:|"])
+    native_resource = out / f"{tag}_cuda_resources.log"
+    if native_resource.exists():
+        for rank, stage, reg, stack, local, shared in resource_rows(native_resource):
+            lines.append(f"| cuda_v2 ML-KEM-{768 if rank == '3' else 1024} | {stage} | {reg} | {stack} | {local} | {shared} |")
+    sdk_resource = out / f"{tag}_cupqc_cuda_resources.log"
+    for rank, stage, reg, stack, local, shared in cupqc_resource_rows(sdk_resource):
+        lines.append(f"| cuPQC ML-KEM-{768 if rank == '3' else 1024} | {stage} | {reg} | {stack} | {local} | {shared} |")
+    lines.extend(["", "### Closed batches", "",
+                  "Absolute cells give throughput in k requests/s and p50 / p99 in µs. Speedup cells give the "
+                  "throughput, p50 and p99 speedups in that order. Bounds are paired percentile bootstrap 95% CIs "
+                  "from 20,000 resamples of seven rounds.", "",
+                  "| Group | Batch | CPU | cuda_v2 | cuPQC | cuda_v2 / CPU | cuPQC / CPU |",
+                  "|---|---:|---:|---:|---:|---:|---:|"])
+    rng = Random(10024)
+    for label, group in GROUPS.items():
+        for batch in BUCKETS:
+            routes = ("liboqs_avx2", *backends)
+            rows = [sorted((r for r in closed if (r["group"], int(r["batch"]), r["implementation"]) == (group, batch, route)),
+                           key=lambda r: int(r["round"])) for route in routes]
+            cells = [f"{mid(r,'requests_per_s')/1000:.2f} · {mid(r,'p50_us'):.0f}/{mid(r,'p99_us'):.0f}" for r in rows]
+            for gpu_rows in rows[1:]:
+                intervals = []
+                for metric, numerator, denominator in (("requests_per_s", gpu_rows, rows[0]),
+                                                       ("p50_us", rows[0], gpu_rows), ("p99_us", rows[0], gpu_rows)):
+                    paired = [float(top[metric]) / float(bottom[metric]) for top, bottom in zip(numerator, denominator)]
+                    draws = sorted(median(rng.choices(paired, k=7)) for _ in range(20_000))
+                    intervals.append(f"{median(paired):.3f}× [{draws[499]:.3f}, {draws[19_499]:.3f}]")
+                cells.append("<br>".join(intervals))
+            lines.append("| " + " | ".join((label.upper(), str(batch), *cells)) + " |")
+    index = defaultdict(list)
+    for r in arrivals:
+        index[r["group"], r["scenario"], int(r["sla_us"]), r["policy"], int(r["target_rate"])].append(r)
+    policies = ("cpu_avx2_mt", "sla_hybrid_cuda_v2", "sla_hybrid_cupqc")
+    lines.extend(["", "### Open-loop SLA", "",
+                  "Cells give the highest tested offered load with 3/3 passing, median goodput in k requests/s, "
+                  "p99 in µs and successful GPU share. A dash marks no tested load passing every round.", "",
+                  "| Group | Scenario | SLA ms | CPU | cuda_v2 | cuPQC |", "|---|---|---:|---:|---:|---:|"])
+    for label, group in GROUPS.items():
+        for scene in SCENARIOS:
+            for sla in SLAS:
+                cells = []
+                for policy in policies:
+                    points = sustainable_points(index, group, scene, sla, policy)
+                    if not points:
+                        cells.append("—")
+                        continue
+                    rate, rows = points[-1]
+                    cells.append(f"{rate/1000:g}/{mid(rows, 'goodput')/1000:.2f} · {mid(rows,'p99_us'):.0f} · "
+                                 f"{mid(rows,'gpu_success_ratio'):.1%}")
+                lines.append("| " + " | ".join((label.upper(), scene, str(sla//1000), *cells)) + " |")
+    lines.extend(["", "### Complete TLS 1.3", "",
+                  "Medians over five interleaved rounds, including certificate, exporter and application-record checks.", "",
+                  "| Group | Connections in flight | Path | Handshakes/s | p50 / p99 µs | Negotiation / p50 | CPU µs/handshake | GPU share |",
+                  "|---|---:|---|---:|---:|---:|---:|---:|"])
+    for label, group in GROUPS.items():
+        for concurrent in (64, 128):
+            for mode in ("native_openssl_tls", "hykem_async_tls_sla_cuda_v2", "hykem_async_tls_sla_cupqc"):
+                rows = [r for r in tls if (r["group"], int(r["concurrency"]), r["mode"]) == (group, concurrent, mode)]
+                p50 = mid(rows, "p50_us")
+                share = median(float(r["gpu_requests"]) / float(r["connections"]) for r in rows)
+                lines.append(f"| {label.upper()} | {concurrent} | {mode} | {mid(rows,'handshakes_per_s'):.0f} | "
+                             f"{p50:.0f}/{mid(rows,'p99_us'):.0f} | {mid(rows,'negotiation_p50_us')/p50:.1%} | "
+                             f"{mid(rows,'cpu_us_per_handshake'):.1f} | {share:.1%} |")
+    return lines + ["", " · ".join(f"[{name} CSV]({tag}_cupqc_{name}.csv)"
+                                  for name in ("events", "overlap", "open_loop", "tls")),
+                    f"[cuPQC resource log]({sdk_resource.name})", ""]
 
 
 def compare_open_loop(old, current):
     previous = defaultdict(list)
     for r in old:
         previous[r["group"], r["scenario"], int(r["sla_us"]), r["policy"], int(r["target_rate"])].append(r)
-    lines = ["### V5 / V6 matched arrival grids", "",
+    lines = ["### V6 / V7 matched arrival grids", "",
              "Highest sustainable offered rate / successful throughput in k requests/s, and p99 in µs. "
              "A dash means all tested points missed a gate in at least one round.", "",
-             "| Group | Scenario | SLA ms | V5 CPU | V5 SLA | V6 CPU | V6 SLA |",
+             "| Group | Scenario | SLA ms | V6 CPU | V6 SLA | V7 CPU | V7 SLA |",
              "|---|---|---:|---:|---:|---:|---:|"]
     for group in GROUPS.values():
         hybrid = "sla_hybrid" if group == GROUPS["a"] else "sla_hybrid_calibrated"
@@ -215,7 +378,7 @@ def write_report(path, arch, cpus, device, closed, arrivals, tls, resources, mod
     parent = path.parent
     tag = path.stem.removesuffix("_report")
     lines = [
-        f"# HyKEM V6 · {arch}", "",
+        f"# HyKEM V7 · {arch}", "",
         f"GPU **{device[1]}**, driver {device[3]}, four physical CPU cores `{cpus}`. "
         f"Source `{output('git', 'rev-parse', '--short', 'HEAD')}` and the measured working tree. "
         "Measurements use the same fixed TLS certificate and `TLS_AES_256_GCM_SHA384`.",
@@ -273,9 +436,9 @@ def write_report(path, arch, cpus, device, closed, arrivals, tls, resources, mod
                   + " · ".join(f"[Group {k.upper()} profile]({profile.name})" for k, profile in profiles.items()), ""])
     if controls:
         lines.extend(["### Same-key-size Group A control", "",
-            "The pre-V4 and V6 Group A binaries ran the same closed matrix sequentially. "
+            "The pre-V4 and V7 Group A binaries ran the same closed matrix sequentially. "
             "This check measures potential implementation regressions with identical parameters.", "",
-            "| B | V3/V6 Graph p50 µs | V3/V6 Graph kernel µs |",
+            "| B | V3/V7 Graph p50 µs | V3/V7 Graph kernel µs |",
             "|---:|---:|---:|"])
         for b in BUCKETS:
             old = [r for r in controls if int(r["batch"]) == b and r["path"] == "gpu_overlap_graph"]
@@ -288,7 +451,7 @@ def write_report(path, arch, cpus, device, closed, arrivals, tls, resources, mod
         "A sustainable test point passes the pre-set success, p99, timeout and queue growth gates in all three repetitions. "
         "Each cell shows the highest sustainable offered rate / goodput in k req/s, then p99 in ms and median successful GPU share. "
         "Policies share each offered trace and the configured thresholds. Group A uses its original load grid. "
-        + ("V6 reuses the measured V4 cost tables and the exact V4 arrival grids. " if v4_control else
+        + ("This native control uses the measured V4 cost tables and the exact V4 arrival grids. " if v4_control else
            "B/C grids bracket each group's measured B=16 CPU throughput. ") +
         f"[B arrivals]({tag}_group_b_open.conf) · [C arrivals]({tag}_group_c_open.conf)",
         "", "| Group | Scenario | SLA ms | CPU | Fixed (A) / Reuse A (B/C) | Group calibration |",
@@ -323,7 +486,7 @@ def write_report(path, arch, cpus, device, closed, arrivals, tls, resources, mod
         f"[Open-loop CSV]({tag}_open_loop.csv) · "
         + " · ".join(f"[Group {k.upper()} costs]({rel(model, parent)})" for k, model in models.items()), ""])
     if v4_control:
-        old = read_rows(ROOT / "results" / "v5_sm89_open_loop.csv")
+        old = read_rows(ROOT / "results" / "v6_sm89_open_loop.csv")
         lines.extend(compare_open_loop(old, index))
     lines.extend(["## Complete TLS 1.3 handshake", "",
         "Medians across five interleaved rounds. Four pinned workers run the same original certificate validation, "
@@ -463,7 +626,7 @@ def main():
     parser.add_argument("--cpus", default="0,2,4,6")
     parser.add_argument("--cuda-architectures", help="override the CMake target list, e.g. '89;120'")
     parser.add_argument("--cuda-compiler", type=Path, help="nvcc path if it is outside PATH")
-    parser.add_argument("--cupqc-root", type=Path, help="optional compatible cuPQC SDK root")
+    parser.add_argument("--cupqc-root", type=Path, help="compatible SDK root, defaults to CUPQC_ROOT or CUPQC_SDK_DIR")
     parser.add_argument("--build-dir", type=Path)
     parser.add_argument("--output-dir", type=Path, default=ROOT / "results")
     parser.add_argument("--cost-dir", type=Path, default=ROOT / "configs")
@@ -482,6 +645,8 @@ def main():
     parser.add_argument("--stress-rounds", type=int, default=20, help="repeat the scheduler and parallel TLS CTest")
     parser.add_argument("--v3-control-bench", type=Path, help="optional pre-V4 overlap binary for a same-host Group A control")
     args = parser.parse_args()
+    sdk_root = args.cupqc_root or os.environ.get("CUPQC_ROOT") or os.environ.get("CUPQC_SDK_DIR")
+    sdk_root = Path(sdk_root).expanduser().resolve() if sdk_root else None
     if args.jobs < 1 or args.stress_rounds < 1:
         raise ValueError("--jobs and --stress-rounds must be positive")
     if args.timing_samples < 200_000 or args.timing_samples % 2:
@@ -515,7 +680,7 @@ def main():
     out = args.output_dir.resolve()
     costs = args.cost_dir.resolve()
     certs = args.certs.resolve()
-    tag = "v6_" + arch.replace("_", "")
+    tag = "v7_" + arch.replace("_", "")
     build = (args.build_dir or ROOT / ("build-" + tag.replace("_", "-"))).resolve()
     for directory in (out, costs):
         directory.mkdir(parents=True, exist_ok=True)
@@ -532,12 +697,12 @@ def main():
 
     configure = ["cmake", "-S", ROOT, "-B", build, "-DHYKEM_TEST_CUDA=ON", "-DHYKEM_ENABLE_CUDA=ON",
                  "-DBUILD_TESTING=ON", "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_CUDA_ARCHITECTURES={cuda_archs}",
-                 f"-DCMAKE_CUDA_COMPILER={nvcc}", f"-DHYKEM_CERT_DIR={certs}",
+                 f"-DCMAKE_CUDA_COMPILER={nvcc}", f"-DCUDAToolkit_ROOT={nvcc.parent.parent}",
+                 f"-DHYKEM_CERT_DIR={certs}",
                  f"-DPython3_EXECUTABLE={sys.executable}"]
     if not (build / "CMakeCache.txt").is_file() and shutil.which("ninja"):
         configure.extend(["-G", "Ninja"])
-    if args.cupqc_root:
-        configure.append(f"-DCUPQC_ROOT={args.cupqc_root.resolve()}")
+    configure.extend([f"-DCUPQC_ROOT={sdk_root or ''}", f"-DHYKEM_HAVE_CUPQC={'ON' if sdk_root else 'OFF'}"])
     run(*configure, log=out / f"{tag}_configure.log", env=env)
     run("cmake", "--build", build, "--parallel", args.jobs, log=out / f"{tag}_build.log", env=env)
     snapshot = [sys.executable, ROOT / "scripts" / "collect_env_snapshot.py",
@@ -556,7 +721,7 @@ def main():
                                            stdout=subprocess.PIPE, check=True).stdout)
     resource_log.write_text(resource_log.read_text().replace(str(build) + "/", ""))
 
-    audit = out / ("v6_constant_time_audit.md" if arch == "sm_89" else f"{tag}_constant_time_audit.md")
+    audit = out / f"{tag}_constant_time_audit.md"
     audit_control = ["--baseline-sass", args.baseline_sass.resolve()] if args.baseline_sass else []
     run(sys.executable, ROOT / "scripts" / "audit_constant_time.py", "--build-dir", build, "--arch", arch,
         "--cuobjdump", nvcc.parent / "cuobjdump", "--output", audit, *audit_control, env=env)
@@ -564,10 +729,12 @@ def main():
     overlap, arrivals, tls, models, profiles, open_configs = {}, {}, {}, {}, {}, {}
     counter_failures = []
     budget_summary = None
+    closed_config = pin_config(ROOT / "configs" / "bench_v1.conf", cpus, out / f"{tag}_bench_v1.conf")
+    open_config = pin_config(ROOT / "configs" / "bench_open_loop.conf", cpus, out / f"{tag}_bench_open_loop.conf")
+    if sdk_root:
+        cupqc_comparison(build, out, costs, tag, arch, cpus, certs, closed_config, open_config, args.freeze_v4_sm89, env)
     with tempfile.TemporaryDirectory(prefix=f"hykem-{tag}-", dir=out) as work:
         scratch = Path(work)
-        closed_config = pin_config(ROOT / "configs" / "bench_v1.conf", cpus, out / f"{tag}_bench_v1.conf")
-        open_config = pin_config(ROOT / "configs" / "bench_open_loop.conf", cpus, out / f"{tag}_bench_open_loop.conf")
         for key, group in GROUPS.items():
             overlap[key] = scratch / f"{tag}_group_{key}_overlap.csv"
             models[key] = costs / f"cost_model_{tag}_group_{key}.yaml"
@@ -589,15 +756,8 @@ def main():
         for key, group in GROUPS.items():
             arrivals[key] = scratch / f"open_{key}.csv"
             strategy = ["--reuse-model", models["a"]] if key != "a" else []
-            group_config = open_config
-            if strategy:
-                group_config = out / f"{tag}_group_{key}_open.conf"
-                if args.freeze_v4_sm89:
-                    old_config = (ROOT / "results" / f"v4_sm89_group_{key}_open.conf").read_text()
-                    rates = re.search(r"(?m)^rates [^\n]+", old_config).group(0)
-                    group_config.write_text(re.sub(r"(?m)^rates [^\n]+", rates, open_config.read_text()))
-                else:
-                    migration_config(overlap[key], open_config, group_config)
+            group_config = group_open_config(key, open_config, overlap[key], out / f"{tag}_group_{key}_open.conf",
+                                             args.freeze_v4_sm89)
             open_configs[key] = group_config
             run(*pinned, build / "bench_open_loop", "--group", group, "--config", group_config,
                 "--model", models[key], *strategy, "--output", arrivals[key], env=env)
@@ -629,7 +789,7 @@ def main():
             if args.require_ncu and "| Kernel |" not in profiles[key].read_text():
                 counter_failures.append(group)
 
-    timing = out / f"v6_dudect_{arch.replace('_', '')}.json"
+    timing = out / f"v7_dudect_{arch.replace('_', '')}.json"
     timing_csv = timing.with_suffix(".csv")
     timing.unlink(missing_ok=True)
     timing_csv.unlink(missing_ok=True)
@@ -650,10 +810,13 @@ def main():
     report = out / f"{tag}_report.md"
     write_report(report, arch, cpus, device, closed, open_loop, handshakes, resource_log, models, profiles, controls, certs,
                  args.freeze_v4_sm89, args.stress_rounds)
+    if sdk_root:
+        with report.open("a") as file:
+            file.write("\n" + "\n".join(cupqc_report_lines(out, tag)))
     figures = out / f"figures_{arch.replace('_', '')}"
     overlay = ["--full-offload-csv", args.full_offload_csv.resolve()] if args.full_offload_csv else []
     run(sys.executable, ROOT / "scripts" / "generate_paper_figures.py", "--results-dir", out, "--arch", arch,
-        "--revision", "v6", "--out-dir", figures, *overlay, env=env)
+        "--revision", "v7", "--out-dir", figures, *overlay, env=env)
     append_timing_report(report, timing_result, timing_alarm, timing, audit, figures, budget_summary)
     print(report)
     if timing_alarm or counter_failures:

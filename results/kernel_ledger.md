@@ -94,3 +94,23 @@ Base `3f072e2` plus V3 working tree. Source and configuration SHA-256 `6cf1cdb69
 | P-256 GPU 规划上限 2 / 2.5 ms | 聚焦消融两档均 3/3，2 ms 上限的 p99 更低。最终全网格 B 组 Steady / 5 ms、62.55k/s 为 **3/3**，中位 p99 **1255.5 µs**。 [2 ms 上限](v6_ablation/b_cap_2000.csv) · [2.5 ms 上限](v6_ablation/b_cap_2500.csv) · [最终全网格](v6_sm89_open_loop.csv) | 保留 P-256 的 2 ms 上限 |
 | dudect 与 CUDA 静态检查 | 每面板 200,000 样本，12 面板最大绝对 t 为 2.263，正式门禁通过。目标 SASS 与 V5 相同，16 个变体的 LOCAL/STACK 和 LDL/STL 均为零。 [时序 JSON](v6_dudect_sm89.json) · [静态检查](v6_constant_time_audit.md) | 保留统计门禁，结论限于指定平台和样本 |
 | 论文自动出图和预算消融 | 4 组矢量 PDF / PNG / LaTeX，12/12 CTest，调度器/TLS 20/20。NCU 权限受限时保留 CUDA Event。 [图表](figures_sm89/) · [预算 CSV](v6_sm89_core_budgets.csv) | 保留可复现脚本，5090 实机待测 |
+
+## 2026-12-06 · HyKEM V7 NVIDIA cuPQC 与 SLA 边界
+
+基线 `bd5fe67`。RTX 4070 Ti SUPER / `sm_89`，WSL2，驱动 621.01，CUDA 12.8.1，官方 cuPQC 0.6.0。主矩阵固定 `0,2,4,6`，两核消融固定 `0,2`。使用 V6 发压网格和同一口径门禁。[V7 报告](v7_sm89_report.md)
+
+| 对照 | 证据 | 决策 |
+|---|---|---|
+| cuPQC legacy buffer → 统一紧凑 Graph | 编译回归先在旧 transport 的静态断言失败，切换后 A/B/C 各 676 个逐字节用例和 100 次新鲜重放全部通过。设备链接采用独立 cuPQC LTO 编译目标。 [CTest](v7_sm89_ctest.log) | 保留统一传输、批量验证和擦除 |
+| Group B 四核 1 ms CPU-only 派发 | V6 归档 62.55k/s 为 2/3。同机 V6 为 3/3、中位 p99 635 µs，同口径 V7 为 3/3、521 µs。配对全矩阵两 GPU 标签均为 3/3、实际 0% GPU。 [同机控制](v7_ablation/b_v6_4c.csv) · [V7](v7_ablation/b_v7_control_4c.csv) | 保留公开成本预判与按需截止扫描。历史波动无法单独归因给锁 |
+| Group B 两核 2 ms 粒度和 GPU 余量 | 在 36.5k/s，粒度 2＋1,000 µs 初测 2/3，之后 9/9，36.67–36.75k/s，GPU 份额 3.5%–6.0%。800 µs 为 7/9，1,200 µs 为 9/12 且 0% GPU。 [采用值](v7_ablation/b_2c_q2_r1000_repeat2.csv) · [800 µs](v7_ablation/b_2c_q2_r800_repeat2.csv) · [1,200 µs](v7_ablation/b_2c_q2_r1200_repeat2.csv) | 保留粒度 2 与原 1,000 µs 默认，撤销默认 1,200 µs 候选 |
+| Group B 四核 5 ms 规划上限 | 全网格 2,000 µs 在 62.55k/s 两 GPU 各 2/3，额外复测 `cuda_v2` 6/6、cuPQC 5/6。1,800 µs 初测均 3/3，额外复测分别 4/6、5/6。 [2,000 µs](v7_ablation/b_4c_cap2000_repeat2.csv) · [1,800 µs](v7_ablation/b_4c_cap1800_repeat2.csv) | 保留 V6 的 2,000 µs；全矩阵高档波动仍可见 |
+| 自研 CUDA 与 cuPQC 同轮矩阵 | B=128 三组 cuPQC Event 区间下降 3.0% / 6.5% / 12.4%。每请求 global scratch 减少 32% / 32% / 28%，峰值寄存器 40→96。闭合、开放到达与 TLS 收益随实际卸载比例变化。 [Event](v7_sm89_cupqc_events.csv) · [闭合](v7_sm89_cupqc_overlap.csv) · [开放到达](v7_sm89_cupqc_open_loop.csv) · [TLS](v7_sm89_cupqc_tls.csv) | 保留 cuPQC 为同口径对照，主线默认 `cuda_v2` |
+| CUDA、时序与论文交付 | 13/13 CTest，20/20 压力重测，12×200k dudect 样本的 Welch t 绝对峰值为 1.909。同 Toolkit 的 `sm_89` 指令一致，`89;120` 双架构编译和 `sm_120` 静态检查通过。NCU 当前无计数器权限，保留 Event。 [sm_89 审计](v7_sm89_constant_time_audit.md) · [sm_120 静态审计](v7_sm120_compile_audit.md) · [Fig 5](figures_sm89/fig5_cupqc_comparison.pdf) | 保留一键套件与 Fig 5，5090 实机待测 |
+
+### 自研 CUDA 相对 cuPQC 的适用区间
+
+- 网络上的 key share 与设备传输字节数在两个后端间相同。两者共享 TLS 编码与紧凑 slot 传输。以 Group A 为例，客户端和服务端 key share 分别为 1,216 B 和 1,120 B。[组参数](../src/spec/spec.cpp#L14) · [传输实现](../src/gpu/gpu_batch.cu)
+- A/B 的 ML-KEM-768 在 B=1–64 的所有测试桶中，自研核的孤立 Event 中位数低约 6%–11%。B=16 时，A 是 51.20 / 57.34 µs，B 是 51.89 / 58.13 µs，均按自研 / cuPQC 排列。小批 GPU 核的收益有明确边界。Group B 单请求的混合协商 p50 分别为自研 87.6 µs、cuPQC 90.7 µs、纯 CPU 43.3 µs。[Event](v7_sm89_cupqc_events.csv) · [闭合批量](v7_sm89_cupqc_overlap.csv)
+- Group A 在 Steady / 5 ms 中，自研组合的最高三轮达标发压为 88k/s，cuPQC 组合为 72k/s。同为 88k/s 发压时，两者分别达标 3/3 和 2/3。Burst / 5 ms 同为 72k/s 时，自研组合达标 3/3、p99 3.64 ms，cuPQC 组合达标 1/3、p99 3.77 ms。这是后端搭配各自校准代价表的整体表现，不能单独归因于核耗时。[开放到达](v7_sm89_cupqc_open_loop.csv)
+- 自研峰值 40 寄存器/线程，cuPQC 为 96，自研各组的峰值 shared memory 也更低。实际 GPU 并发吞吐收益仍待实测。B=128 时，cuPQC 三组的孤立核更快，每请求全局工作区少约 28%–32%。保留 CPU 小批回退、自研 ML-KEM-768 中小批路径及 cuPQC 对照。大批量 ML-KEM-1024 已决定卸载到 GPU 时，当前核耗时和工作区数据支持优先评估 cuPQC。[资源与分场景报告](v7_sm89_report.md)

@@ -1,0 +1,13 @@
+X25519MLKEM768 secret_concat_hkdf n=200000 peak_abs_t=0.859724 (p99, n=200000) diverging=false
+X25519MLKEM768 scalar_ek_modulus n=200000 peak_abs_t=0.995497 (raw, n=100000) diverging=false
+X25519MLKEM768 batch_ek_modulus n=200000 peak_abs_t=1.46122 (raw, n=50000) diverging=false
+X25519MLKEM768 scheduler_gpu_admission n=200000 peak_abs_t=1.51904 (raw, n=150000) diverging=false
+SecP256r1MLKEM768 secret_concat_hkdf n=200000 peak_abs_t=1.7372 (raw, n=200000) diverging=false
+SecP256r1MLKEM768 scalar_ek_modulus n=200000 peak_abs_t=1.90903 (raw, n=150000) diverging=false
+SecP256r1MLKEM768 batch_ek_modulus n=200000 peak_abs_t=1.37617 (raw, n=50000) diverging=false
+SecP256r1MLKEM768 scheduler_gpu_admission n=200000 peak_abs_t=1.26178 (p90, n=50000) diverging=false
+SecP384r1MLKEM1024 secret_concat_hkdf n=200000 peak_abs_t=1.89494 (p95, n=50000) diverging=false
+SecP384r1MLKEM1024 scalar_ek_modulus n=200000 peak_abs_t=0.886125 (p95, n=150000) diverging=false
+SecP384r1MLKEM1024 batch_ek_modulus n=200000 peak_abs_t=1.70133 (p95, n=150000) diverging=false
+SecP384r1MLKEM1024 scheduler_gpu_admission n=200000 peak_abs_t=1.24993 (p95, n=200000) diverging=false
+Failure to detect a statistically significant timing difference is not a formal side-channel proof.

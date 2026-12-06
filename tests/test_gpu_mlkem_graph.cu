@@ -13,6 +13,7 @@
 namespace {
 
 using namespace hykem;
+static_assert(uses_compact_transport(GpuImplementation::cupqc_async));
 constexpr auto group_a = Group::x25519_mlkem768;
 constexpr std::size_t ss_bytes = 32;
 constexpr unsigned char poison = 0xA5;

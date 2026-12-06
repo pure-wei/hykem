@@ -1,0 +1,19 @@
+[1/19] Linking CXX static library libhykem_gpu.a
+[2/19] Linking CXX static library libhykem_scheduler.a
+[3/19] Linking CXX executable bench_tls_bio
+[4/19] Linking CXX executable bench_primitives
+[5/19] Linking CXX executable bench_hybrid_cpu
+[6/19] Linking CXX executable bench_open_loop
+[7/19] Linking CXX executable test_spec_and_kat
+[8/19] Linking CXX executable bench_gpu_transfer
+[9/19] Linking CXX executable bench_tls_handshake
+[10/19] Linking CXX executable test_diff_backends
+[11/19] Linking CXX executable test_tls_handshake
+[12/19] Building CXX object CMakeFiles/test_dudect_timing.dir/tests/test_dudect_timing.cpp.o
+[13/19] Linking CXX executable test_dudect_timing
+[14/19] Building CUDA object CMakeFiles/test_gpu_mlkem_graph.dir/tests/test_gpu_mlkem_graph.cu.o
+[15/19] Linking CXX executable test_gpu_mlkem_graph
+[16/19] Building CUDA object CMakeFiles/test_scheduler_and_pipeline.dir/tests/test_scheduler_and_pipeline.cu.o
+[17/19] Linking CXX executable test_scheduler_and_pipeline
+[18/19] Building CUDA object CMakeFiles/bench_hybrid_overlap.dir/benchmarks/bench_hybrid_overlap.cu.o
+[19/19] Linking CXX executable bench_hybrid_overlap

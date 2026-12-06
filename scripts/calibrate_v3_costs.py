@@ -15,6 +15,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arch", required=True, choices=("sm_89", "sm_120"))
     parser.add_argument("--group", choices=GROUPS, help="select a group from the closed results")
+    parser.add_argument("--backend", choices=("cuda_v2", "cupqc_async"), default="cuda_v2",
+                        help="select GPU Graph rounds while retaining the shared CPU rounds")
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
@@ -26,8 +28,8 @@ def main():
             if args.group is not None and group != args.group:
                 continue
             groups.add(group)
-            if row["path"] == "gpu_overlap_graph" and row["implementation"] != "cuda_v2":
-                raise ValueError("calibration requires the default native V2 kernel")
+            if row["path"] == "gpu_overlap_graph" and row["implementation"] != args.backend:
+                continue
             paths[int(row["batch"]), row["path"]].append(row)
     if not groups:
         raise ValueError("no closed rounds for calibration" if args.group is None
@@ -41,6 +43,8 @@ def main():
     lines = ["# Calibrated from " + args.input.name + ". All costs are in microseconds."]
     if args.group is not None or group != GROUP_A:
         lines.append(f"# Group: {group}")
+    if args.backend != "cuda_v2":
+        lines.append(f"# Backend: {args.backend}")
     lines.extend([
         "# B: [Tpre, Tx, Tg, Tcpu_kem, Tk, CPU p95, GPU p95]",
         f"arch: {args.arch}",

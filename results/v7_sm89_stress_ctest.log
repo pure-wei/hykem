@@ -1,0 +1,217 @@
+UpdateCTestConfiguration  from :/home/wei/code/password/hykem/build-v7-cupqc/DartConfiguration.tcl
+Parse Config file:/home/wei/code/password/hykem/build-v7-cupqc/DartConfiguration.tcl
+Test project /home/wei/code/password/hykem/build-v7-cupqc
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 12
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.09 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.07 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.06 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.10 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.08 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.09 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.09 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.08 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.09 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.07 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.08 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.11 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.08 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.10 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.09 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.09 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.10 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.13 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+    Test #12: scheduler_and_pipeline ...........   Passed    1.09 sec
+    Start 12: scheduler_and_pipeline
+
+12: Test command: /home/wei/code/password/hykem/build-v7-cupqc/test_scheduler_and_pipeline "/home/wei/code/password/hykem/configs/certs"
+12: Working Directory: /home/wei/code/password/hykem/build-v7-cupqc
+12: Test timeout computed to be: 30
+12: 24 async TLS X25519MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP256r1MLKEM768 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: 24 async TLS SecP384r1MLKEM1024 sessions, 24 actual provider submissions, 24 ready-only reschedules across 4 BIO workers
+12: scheduler and pipeline checks passed
+1/1 Test #12: scheduler_and_pipeline ...........   Passed    1.13 sec
+
+The following tests passed:
+	scheduler_and_pipeline
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =  21.82 sec

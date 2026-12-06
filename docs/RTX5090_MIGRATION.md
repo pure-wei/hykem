@@ -1,10 +1,10 @@
-# 在 RTX 5090 上复现 HyKEM V6
+# 在 RTX 5090 上复现 HyKEM V7
 
 ## 环境与依赖
 
 在原生 Linux x86-64 上安装支持 RTX 5090 的 NVIDIA 驱动，以及 CUDA Toolkit 12.8 或更新版本。构建目标采用 `CMAKE_CUDA_ARCHITECTURES=120`。如果系统装有多套 Toolkit，使用 `--cuda-compiler` 选择与 `cuobjdump` 一致的一套。`--bootstrap` 安装仓库锁定的 OpenSSL 4.1.0 和 liboqs 0.16.0，并校验源码归档哈希。[CUDA Toolkit 12.8.1 发布说明](https://docs.nvidia.com/cuda/archive/12.8.1/cuda-toolkit-release-notes/index.html) · [依赖构建脚本](../scripts/build_dependencies.sh) · [liboqs 0.16.0](https://github.com/open-quantum-safe/liboqs/releases/tag/0.16.0)
 
-主实验使用仓库的原生 CUDA 内核。仅当已安装的 cuPQC-PK SDK 明确支持所选 Toolkit **及** `sm_120` 时传入 `--cupqc-root /path/to/sdk`，它对应 CMake 的 `CUPQC_ROOT`。NVIDIA 发布的系统要求页适用于其所列 SDK，按目标 SDK 的支持矩阵核对 Blackwell。[cuPQC 系统要求](https://docs.nvidia.com/cuda/cupqc/overview/requirements.html) · [构建选项](../CMakeLists.txt)
+主实验使用仓库的原生 CUDA 内核。cuPQC 安装在仓库外，运行器按 `--cupqc-root`、`CUPQC_ROOT`、`CUPQC_SDK_DIR` 的优先级识别 SDK。仅使用明确支持当前 Toolkit 和 `sm_120` 的 SDK。V7 的 sm_89 对照使用官方 0.6.0 归档及 CUDA 12.8.1。[cuPQC 下载](https://developer.nvidia.com/cupqc-download/) · [cuPQC 系统要求](https://docs.nvidia.com/cuda/cupqc/overview/requirements.html) · [构建选项](../CMakeLists.txt)
 
 在仓库根目录准备构建工具与绘图库。以下安装命令适用于 Ubuntu 或 Debian。
 
@@ -50,11 +50,11 @@ grep RmProfilingAdminOnly /proc/driver/nvidia/params
 NVCC=$(command -v nvcc)
 CUDA_BIN=$(dirname "$(readlink -f "$NVCC")")
 # 使用与主实验相同的配置。下文全套数据命令会生成此快照。
-CLOSED_CONFIG=results/rtx5090/v6_sm120_bench_v1.conf
+CLOSED_CONFIG=results/rtx5090/v7_sm120_bench_v1.conf
 for GROUP in X25519MLKEM768 SecP256r1MLKEM768 SecP384r1MLKEM1024; do
   sudo env PATH="$CUDA_BIN:/usr/bin:/bin" CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}" \
     "$PWD/.venv/bin/python" scripts/profile_ncu.py --backend cuda_v2 --group "$GROUP" \
-    --batch 128 --events --config "$CLOSED_CONFIG" --bench build-v6-sm120/bench_hybrid_overlap \
+    --batch 128 --events --config "$CLOSED_CONFIG" --bench build-v7-sm120/bench_hybrid_overlap \
     --output "/tmp/hykem-sm120-$GROUP-ncu.md"
 done
 ```
@@ -74,13 +74,21 @@ python scripts/run_arch_suite.py --arch sm_120 --cpus 0,2,4,6 --bootstrap \
   --output-dir results/rtx5090-cores --cost-dir results/rtx5090-cores/models
 ```
 
-运行器执行构建、CTest 和压力重跑、CUDA 静态审计、三组闭合批量、开放到达和 TLS 基准、GPU profiling、正式时序采样与论文出图。保留 `v6_sm120_report.md`、原始 CSV、JSON、模型配置、环境记录与 `figures_sm120/` 下的 PDF、PNG 和 LaTeX 表格。正式时序警报会保留原始结果并让运行器返回失败状态，便于复核。
+运行器执行构建、CTest 和压力重跑、CUDA 静态审计、三组闭合批量、开放到达和 TLS 基准、GPU profiling、正式时序采样与论文出图。保留 `v7_sm120_report.md`、原始 CSV、JSON、模型配置、环境记录与 `figures_sm120/` 下的 PDF、PNG 和 LaTeX 表格。正式时序警报会保留原始结果并让运行器返回失败状态，便于复核。
+
+安装支持 `sm_120` 的 SDK 后可执行以下命令。运行器会在同一四核预算下分别校准两个 GPU 后端，生成四个 `v7_sm120_cupqc_*.csv` 和 Fig 5。
+
+```bash
+export CUPQC_ROOT=/path/to/sm120-compatible-cupqc-sdk
+python scripts/run_arch_suite.py --arch sm_120 --cpus 0,2,4,6 --bootstrap \
+  --require-ncu --output-dir results/rtx5090 --cost-dir results/rtx5090/models
+```
 
 如需只重绘而保留原始数据，执行以下命令。可传入同架构的全卸载对照 CSV。
 
 ```bash
-python scripts/generate_paper_figures.py --arch sm_120 --revision v6 \
+python scripts/generate_paper_figures.py --arch sm_120 --revision v7 \
   --results-dir results/rtx5090 --out-dir results/rtx5090/figures_sm120
 ```
 
-本版本使用 RTX 4070 Ti SUPER 验证了本地流水线。RTX 5090 原生 Linux 的实机验证及真实硬件计数器采样仍待目标机运行。[sm_89 实测报告](../results/v6_sm89_report.md)
+RTX 5090 原生 Linux 的实机验证及硬件计数器采样待目标机运行。[sm_89 实测报告](../results/v7_sm89_report.md)

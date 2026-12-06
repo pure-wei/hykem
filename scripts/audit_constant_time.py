@@ -10,18 +10,19 @@ import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[1]
-REVIEWED_REVISION = "11e83a9"
+REVIEWED_REVISION = "bd5fe67 + V7 transport review"
 # The source provenance discussion in render_report applies to these exact
 # files. Changed source requires a new review, even if disassembly still passes.
 REVIEWED_SHA256 = {
     "src/gpu/mlkem_cuda_v2.cu": "64f7ef03c49ee8dac1224db06549b7d647d5a4b89b9e2f00e0092d4b3ad4bb81",
     "src/gpu/mlkem768_device.cuh": "43b542b69a6fd022be296e620a6080736284f5e4f5c0ab587810030fff060b2a",
-    "src/gpu/gpu_batch.cu": "273b4c9c90a2b93e9e9a0ea578297697767eef197bb04ff45c48bab2d315946c",
+    "src/gpu/gpu_batch.cu": "c260ade2e3af4a05a766d2d326a9692e394a1e4ce141a98e73397e1014ebd10f",
+    "src/gpu/mlkem_cupqc.cu": "07035a44aae9ee5564b02e64631d56cab4ff8db5de17506468ece57ee4dcc38c",
     "src/gpu/gpu_backend.cu": "70075e40ed52f44f537caaec932248da65fb52a1a7fa3de301149d2edf623042",
     "src/gpu/gpu_internal.hpp": "e79f3b6fcb2a6b80c5de80e72c186a5c71d307e461340ba3235f256b5881671c",
     "src/gpu/mlkem_batch_validation.cpp": "d8b5cf1fcabb40c4ccaf079feaf72de0726a8631abf7e743488e31d5347edd57",
     "src/gpu/mlkem_batch_validation.hpp": "c5b5a3b5d91971415512040790c7266dfa50c41f5be9a57aa679140311a9359d",
-    "include/hykem/gpu_backend.hpp": "0cde3a108bc99054fc835c98c908582956da70ef7a9971b0c096acba6f94d507",
+    "include/hykem/gpu_backend.hpp": "294fea2840c23831dbe60e7e5f2d22c6b601cd78e7a6e1d319243fdd497b8865",
     "src/cpu/hybrid_cpu.cpp": "151e5cdb76c366cb834502b45f7ec81d8fcb00186296e9874554ab1dff3d147b",
 }
 STAGES = ("mlkem_warp_hash", "mlkem_matrix_gen_fused", "mlkem_noise_decode_fused", "mlkem_ntt_fused")
@@ -34,6 +35,9 @@ SASS_INSTRUCTION = re.compile(
     r"(?m)^[ \t]*/\*([0-9a-fA-F]+)\*/[ \t]*(?:(@!?\w+)[ \t]+)?([A-Z0-9_.]+)[ \t]*([^;\n]*);"
 )
 SASS_WORD = re.compile(r"/\*\s+0x([0-9a-fA-F]{16})\s+\*/")
+SASS_CONTROL_SUFFIX = re.compile(
+    r"(?:\s+(?:\?trans\d+|\?WAIT\d+_END_GROUP|&(?:rd|wr)=0x[0-9a-fA-F]+|&req=\{\d+(?:,\d+)*\}))+\s*$"
+)
 PTX_TARGET = re.compile(r"(?m)^[ \t]*\.target[ \t]+(sm_\w+)[^\n]*$")
 PTX_ENTRY = re.compile(r"(?m)^[ \t]*(?:\.visible[ \t]+)?\.entry[ \t]+(\w+)[ \t]*\(")
 PTX_LOCAL = re.compile(r"(?m)^[ \t]*(?:@!?%\w+\s+)?(?:(?:ld|st)\.local\b|\.local\s|cvta(?:\.to)?\.local\b)")
@@ -117,6 +121,9 @@ def disassembly_metrics(sass, ptx):
     shared_zero = 0
     bad_transfers = 0
     for _, predicate, operation, operands in instructions:
+        # Blackwell prints instruction scheduling annotations after the operands.
+        # Keep literal call-target and instruction-address checks below.
+        operands = SASS_CONTROL_SUFFIX.sub("", operands)
         opcode = operation.split(".")[0]
         if predicate and opcode in {"BRA", "BRX", "JMP", "JMX", "EXIT", "CALL"}:
             branches += 1
@@ -184,12 +191,12 @@ def render_report(arch, archive, cuobjdump_version, raw, baseline_raw):
         rows.append("| " + " | ".join(map(str, [name, *fields])) + " |")
 
     lines = [
-        f"# HyKEM V6 CUDA 常量时间静态审计 · {arch}", "",
+        f"# HyKEM V7 CUDA 常量时间静态审计 · {arch}", "",
         f"**{'需复核' if issues else '通过已定义的静态门禁'}**。源码审阅以 `{REVIEWED_REVISION}` 为基准。",
         f"反汇编对象为 `{archive.name}`，SHA-256 `{digest(archive.read_bytes())}`。",
         f"`{cuobjdump_version}`。", "",
         "范围覆盖 V2 CUDA 生产 SoA 路径的 ML-KEM-768 和 ML-KEM-1024，以及同文件的 ML-KEM-768 AoS / AoSoA 变体。",
-        "它与运行测试互补，未涵盖 cuPQC、驱动、固件、寄存器残留或共租户侧信道。",
+        "审阅包含 cuPQC 的开源适配层。闭源库内部实现、驱动、固件、寄存器残留和共租户侧信道在审计范围之外。",
         "静态审阅与未检出统计显著的时序差异均不能代替形式化侧信道证明。", "",
         "## 目标指令与资源", "",
         "| 变体 | REG | STACK B | LOCAL B | SHARED B | LDL/STL | PTX local | 谓词控制转移 | LDC/ULDC | STS 写零 |",
@@ -216,7 +223,8 @@ def render_report(arch, archive, cuobjdump_version, raw, baseline_raw):
         "| `mlkem_matrix_gen_fused` | `used`、`a/b < q` 与压紧写地址由封装公钥末尾 32 B 的公开 `rho` 及多项式坐标导出 | 允许 FIPS 203 `SampleNTT` 公开拒绝采样的分支与循环 |",
         "| `mlkem_noise_decode_fused` | 由公开的项号、rank、lane、多项式号与循环计数选择噪声生成或公钥解码 | 私有 PRF seed 与采样位只进入算术，写地址由系数序号计算 |",
         "| `mlkem_ntt_fused`、`field`、`compress` | NTT `zetas` 由公开的蝶形层次与线程序号索引，密文地址由公开的布局和编码位置计算 | 系数参与模算术与位打包，`r/u` 共享内存由 volatile 写零 |",
-        "| `KernelArgs` 与 `Workspace` | 指针、公开容量、stride、字段号和项号计算地址 | 布局不使用秘密作索引 |", "",
+        "| `KernelArgs` 与 `Workspace` | 指针、公开容量、stride、字段号和项号计算地址 | 布局不使用秘密作索引 |",
+        "| cuPQC `encapsulate_kernel` 适配层 | 公开 `actual`、项号、stride、线程号与描述符尺寸 | 通过同一 slot 传入新鲜 coins，`execute` 完成后同步并用 volatile 清零显式 shared scratch |", "",
         "## 槽位清理与退出", "",
         "| 路径 | 可复核的源码行为 |",
         "|---|---|",
@@ -229,7 +237,7 @@ def render_report(arch, archive, cuobjdump_version, raw, baseline_raw):
         "这项检查记录已审阅源码的身份，并检查目标指令的局部内存访问、资源登记和跳转范围。",
         "审计的擦除范围是 CUDA 后端的工作区与 staging 缓冲，复制给调用者的输出由调用者管理。",
         "它不构成二进制污点分析，也不认证任何无法完成的 CUDA 写入。", "",
-        "| 审阅文件 | SHA-256 | 对照 `11e83a9` |", "|---|---|---|", *source_rows, "",
+        "| 审阅文件 | SHA-256 | 与审阅快照比较 |", "|---|---|---|", *source_rows, "",
         "依据在 [NIST FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) 与 "
         "[NVIDIA CUDA Binary Utilities](https://docs.nvidia.com/cuda/cuda-binary-utilities/index.html)。", "",
     ])
@@ -240,10 +248,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, required=True)
     parser.add_argument("--arch", choices=("sm_89", "sm_120"), required=True)
-    parser.add_argument("--output", type=Path, default=ROOT / "results/v6_constant_time_audit.md")
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--cuobjdump", type=Path, help="CUDA toolkit binary, inferred from CMake by default")
     parser.add_argument("--baseline-sass", type=Path, help="optional same-target cuobjdump --dump-sass output")
     args = parser.parse_args()
+    destination = args.output or ROOT / f"results/v7_{args.arch.replace('_', '')}_constant_time_audit.md"
     try:
         build_dir = args.build_dir.resolve()
         archive = build_dir / "libhykem_gpu.a"
@@ -255,11 +264,11 @@ def main():
         raw = [dump(tool, archive, args.arch, flag) for flag in ("--dump-sass", "--dump-ptx", "--dump-resource-usage")]
         baseline_raw = args.baseline_sass.read_text() if args.baseline_sass else None
         report, issues = render_report(args.arch, archive, version, raw, baseline_raw)
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(report, encoding="utf-8")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(report, encoding="utf-8")
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(2, f"{parser.prog}: {error}\n")
-    print(f"{'Audit needs review' if issues else 'Audit gates passed'} ({len(issues)} findings). {args.output}")
+    print(f"{'Audit needs review' if issues else 'Audit gates passed'} ({len(issues)} findings). {destination}")
     return bool(issues)
 
 

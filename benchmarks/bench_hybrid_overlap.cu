@@ -4,6 +4,7 @@
 
 #include <cuda_profiler_api.h>
 #include <oqs/oqs.h>
+#include <openssl/crypto.h>
 
 #include <cmath>
 #include <fstream>
@@ -111,7 +112,7 @@ struct Options {
     Group group = Group::x25519_mlkem768;
     GpuImplementation implementation = GpuImplementation::cuda_baseline;
     std::optional<GpuImplementation> compare;
-    bool diagnose = false, profile = false, verify = false;
+    bool diagnose = false, profile = false, verify = false, graph_only = false, compare_events = false;
 };
 
 Options options(int argc, char** argv) {
@@ -123,6 +124,8 @@ Options options(int argc, char** argv) {
         else if (flag == "--diagnose") result.diagnose = true;
         else if (flag == "--profile") result.profile = true;
         else if (flag == "--verify") result.verify = true;
+        else if (flag == "--graph-only") result.graph_only = true;
+        else if (flag == "--compare-events") result.compare_events = true;
         else {
             if (++i == argc) throw std::invalid_argument("missing value for " + flag);
             const std::string value = argv[i];
@@ -146,10 +149,12 @@ Options options(int argc, char** argv) {
                                 result.implementation != GpuImplementation::cuda_v2)) ||
         (result.profile && (!result.batch || result.diagnose || result.verify)) ||
         (result.diagnose && (result.verify || result.implementation == GpuImplementation::cupqc_async)) ||
-        (result.compare && (*result.compare == result.implementation || result.profile || result.diagnose || result.verify))) {
+        (result.compare && (*result.compare == result.implementation || result.profile || result.diagnose || result.verify)) ||
+        (result.graph_only && (result.profile || result.diagnose || result.verify || result.compare_events)) ||
+        (result.compare_events && !result.compare)) {
         throw std::invalid_argument("incompatible profiling or comparison options");
     }
-    if (!result.profile && !result.diagnose) {
+    if (!result.profile && !result.diagnose && !result.compare_events) {
 #ifndef OQS_ENABLE_KEM_ml_kem_768_x86_64
         if (result.group != Group::p384_mlkem1024) {
             throw std::runtime_error("liboqs ML-KEM-768 x86_64 routine unavailable");
@@ -305,8 +310,9 @@ Timing run_batch(Path path, CpuWorkers& workers, GpuBackend& gpu, std::uint64_t 
         auto share = encode_share(group, ShareRole::server, item.server_ec, Bytes(first, first + ct_bytes));
         if (verified != nullptr) (*verified)[i] = {std::move(share), std::move(shared), std::move(derived)};
     };
-    // The default V2 route also finalizes the largest bucket on the caller thread.
-    const bool inline_finalize = compact && (count <= 64 || implementation == GpuImplementation::cuda_v2);
+    // Both production GPU backends use the same finalization for every bucket.
+    const bool inline_finalize = compact && (count <= 64 || implementation == GpuImplementation::cuda_v2 ||
+                                              implementation == GpuImplementation::cupqc_async);
     if (inline_finalize) {
         for (unsigned i = 0; i < count; ++i) finish_item(i);
     } else {
@@ -378,6 +384,7 @@ void measure(const Options& opts, const Config& config, CpuWorkers& workers, std
     struct Route { Path path; GpuImplementation implementation; GpuBackend* backend; };
     std::vector<Route> routes;
     for (const auto path : paths) {
+        if (opts.graph_only && path != Path::cpu && path != Path::graph) continue;
         routes.push_back({path, opts.implementation, &base});
         if (candidate && path != Path::cpu) routes.push_back({path, *opts.compare, candidate.get()});
     }
@@ -395,9 +402,12 @@ void measure(const Options& opts, const Config& config, CpuWorkers& workers, std
         }
         for (unsigned round = 1; round <= config.rounds; ++round) {
             const auto input = make_shares(opts.group, batch * config.batches);
-            // Reverse every pair's order between adjacent rounds. Inputs
-            // shared by treatments here contain only public values.
-            if (round > 1) std::reverse(routes.begin(), routes.end());
+            // Rotate the graph-only comparison so each route runs in every
+            // position. Retain the established reverse order for the full matrix.
+            if (round > 1) {
+                if (opts.graph_only) std::rotate(routes.begin(), routes.begin() + 1, routes.end());
+                else std::reverse(routes.begin(), routes.end());
+            }
             unsigned order = 0;
             for (const auto& route : routes) {
                 std::vector<Timing> samples(config.batches);
@@ -441,6 +451,50 @@ void check_cuda(cudaError_t result) {
     if (result != cudaSuccess) throw std::runtime_error(cudaGetErrorString(result));
 }
 
+Bytes make_encapsulation_keys(Group group, unsigned batch) {
+    Bytes ek;
+    ek.reserve(batch * spec(group).kem_public_bytes);
+    for (unsigned i = 0; i < batch; ++i) {
+        const auto key = kem_keygen(group, Backend::liboqs);
+        ek.insert(ek.end(), key.public_key.begin(), key.public_key.end());
+    }
+    return ek;
+}
+
+void compare_events(const Options& opts, const Config& config, std::ostream& out) {
+    GpuBackend base(opts.implementation, config.buckets, false, opts.group);
+    GpuBackend candidate(*opts.compare, config.buckets, false, opts.group);
+    const std::array<std::pair<GpuImplementation, GpuBackend*>, 2> routes{{
+        {opts.implementation, &base}, {*opts.compare, &candidate}
+    }};
+    out << "group,implementation,batch,replay,order,h2d_us,kernel_us,d2h_us,wall_to_wipe_us,"
+           "cleanse_us,device_clean_us,workspace_bytes_per_request,cpu_affinity\n";
+    std::uint64_t id = 0;
+    for (const auto batch : config.buckets) {
+        if (opts.batch && batch != *opts.batch) continue;
+        const auto ek = make_encapsulation_keys(opts.group, batch);
+        Bytes ct(batch * spec(opts.group).kem_ciphertext_bytes);
+        SecretBytes ss(batch * kem_secret_bytes);
+        const auto replay = [&](GpuBackend& gpu) {
+            const auto token = gpu.submit_batch(++id, ek.data(), ek.size(), batch, GpuExecution::graph);
+            const auto times = gpu.wait_batch(token, ct.data(), ct.size(), ss.data(), ss.size());
+            OPENSSL_cleanse(ss.data(), ss.size());
+            return std::make_pair(times, gpu.device_cleanup_us(token));
+        };
+        for (unsigned sample = 0; sample < config.warmup + config.diagnostic_batches; ++sample) {
+            for (unsigned order = 0; order < routes.size(); ++order) {
+                const auto [implementation, gpu] = routes[(order + sample) % routes.size()];
+                const auto [t, device_clean] = replay(*gpu);
+                if (sample < config.warmup) continue;
+                out << spec(opts.group).name << ',' << gpu_implementation_name(implementation) << ',' << batch
+                    << ',' << sample - config.warmup + 1 << ',' << order + 1 << ',' << t.h2d_us << ','
+                    << t.launch_us << ',' << t.d2h_us << ',' << t.wall_us << ',' << t.cleanse_us << ','
+                    << device_clean << ',' << gpu->workspace_bytes_per_request() << ",\"" << config.cpus << "\"\n";
+            }
+        }
+    }
+}
+
 void diagnose(const Options& opts, const Config& config, std::ostream& out) {
     GpuBackend gpu(opts.implementation, config.buckets, opts.diagnose, opts.group);
     const auto& definition = spec(opts.group);
@@ -454,12 +508,7 @@ void diagnose(const Options& opts, const Config& config, std::ostream& out) {
     std::uint64_t id = 0;
     for (const auto batch : config.buckets) {
         if (opts.batch && batch != *opts.batch) continue;
-        Bytes ek;
-        ek.reserve(batch * definition.kem_public_bytes);
-        for (unsigned i = 0; i < batch; ++i) {
-            const auto key = kem_keygen(opts.group, Backend::liboqs);
-            ek.insert(ek.end(), key.public_key.begin(), key.public_key.end());
-        }
+        const auto ek = make_encapsulation_keys(opts.group, batch);
         Bytes ct(batch * definition.kem_ciphertext_bytes);
         SecretBytes ss(batch * kem_secret_bytes);
         const auto run = [&] {
@@ -494,6 +543,7 @@ int main(int argc, char** argv) {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "Options: --config FILE --output CSV --batch N --backend cuda_baseline|cuda_v2|cupqc_async "
                          "--compare BACKEND --verify --diagnose --profile --phase-events --workers-config FILE\n"
+                         "         --graph-only (closed CPU/Graph routes) --compare-events (isolated GPU Graph pair)\n"
                          "         --group X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024\n";
             return 0;
         }
@@ -510,7 +560,8 @@ int main(int argc, char** argv) {
             if (!file) throw std::runtime_error("cannot open output CSV");
         }
         auto& out = opts.output.empty() ? std::cout : file;
-        if (opts.diagnose || opts.profile) diagnose(opts, config, out);
+        if (opts.compare_events) compare_events(opts, config, out);
+        else if (opts.diagnose || opts.profile) diagnose(opts, config, out);
         else {
             std::ifstream work_config(opts.workers_config);
             std::string line, field, extra;

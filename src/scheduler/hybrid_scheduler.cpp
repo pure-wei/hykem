@@ -175,6 +175,17 @@ struct HybridScheduler::State {
         model.covering(cfg.fixed_batch);
         model.covering(cfg.cpu_batch);
         model.covering(cfg.min_gpu_batch);
+        planning_sla = cfg.planning_sla_us ? std::min(cfg.planning_sla_us, cfg.p99_sla_us) : cfg.p99_sla_us;
+        cpu_only = cfg.policy == SchedulingPolicy::cpu_avx2_mt;
+        if (cfg.policy == SchedulingPolicy::sla_hybrid) {
+            // A GPU batch cannot have a larger budget after queueing or with
+            // another GPU batch active. Skip route planning if none fits now.
+            const double max_gpu_us = planning_sla -
+                std::max(cpu_cost(model.covering(cfg.cpu_batch)), double(cfg.gpu_reserve_us));
+            cpu_only = std::none_of(model.batches.begin(), model.batches.end(), [&](const auto& batch) {
+                return batch.batch >= cfg.min_gpu_batch && gpu_cost(batch) <= max_gpu_us;
+            });
+        }
     }
 
     unsigned active_gpu() const {
@@ -219,6 +230,12 @@ struct HybridScheduler::State {
     }
 
     using Pending = std::deque<std::unique_ptr<Job>>;
+
+    bool track_pending_expiry() const { return cpu_only && !signal; }
+
+    void track_pending_deadline(const Job& job) {
+        expiry_scan_at = std::min(expiry_scan_at, job.planned + Microseconds(cfg.p99_sla_us));
+    }
 
     auto lock_ingress() const {
         std::unique_lock<std::mutex> guard(ingress, std::defer_lock);
@@ -407,14 +424,20 @@ struct HybridScheduler::State {
         return count;
     }
 
-    bool dispatch(SchedulerTime now) {
+    bool dispatch_cpu() {
+        if (cpu_active >= cpu_capacity()) return false;
+        cpu_submit(queue);
+        return true;
+    }
+
+    bool dispatch() {
         if (!cpu_fallback.empty() && cpu.empty()) {
             cpu_submit(cpu_fallback);
             return true;
         }
         if (queue.empty()) return false;
-        const auto age = elapsed(now, queue.front()->planned);
-        const auto planning_sla = cfg.planning_sla_us ? std::min(cfg.planning_sla_us, cfg.p99_sla_us) : cfg.p99_sla_us;
+        if (cpu_only) return dispatch_cpu();
+        const auto age = elapsed(SchedulerClock::now(), queue.front()->planned);
         const auto remaining = planning_sla - age;
         const bool within_grouping_window = age < cfg.max_wait_us;
         const bool plan_gpu = cfg.policy == SchedulingPolicy::sla_hybrid && remaining > cfg.gpu_reserve_us &&
@@ -439,9 +462,7 @@ struct HybridScheduler::State {
                 return true;
             }
         }
-        if (cpu_active >= cpu_capacity()) return false;
-        cpu_submit(queue);
-        return true;
+        return dispatch_cpu();
     }
 
     std::size_t cpu_capacity() const {
@@ -461,6 +482,11 @@ struct HybridScheduler::State {
     CostModel model;
     SchedulerOptions cfg;
     const std::shared_ptr<WorkSignal> signal;
+    unsigned planning_sla = 0;
+    bool cpu_only = false;
+    // A lower bound on the next deadline in the coordinator-owned CPU queue.
+    // Dispatch may leave an earlier value behind. Cancellation forces a scan.
+    SchedulerTime expiry_scan_at = SchedulerTime::max();
     mutable std::mutex mutex, ingress;
     Pending inbox;
     std::atomic<std::size_t> pending_count{0};
@@ -523,6 +549,7 @@ RequestId HybridScheduler::submit(Group group, Bytes share, SchedulerTime planne
         s.emit(*job, CompletionStatus::overloaded, now);
     } else {
         s.queue.push_back(std::move(job));
+        if (s.track_pending_expiry()) s.track_pending_deadline(*s.queue.back());
         s.accounting.peak_queue = std::max(s.accounting.peak_queue, s.queue.size() + s.cpu_fallback.size());
     }
     return id;
@@ -540,7 +567,10 @@ bool HybridScheduler::cancel(RequestId id) {
         s.signal->notify();
         if (mark(s.inbox)) return true;
     }
-    if (mark(s.queue) || mark(s.cpu_fallback)) return true;
+    if (mark(s.queue) || mark(s.cpu_fallback)) {
+        if (s.track_pending_expiry()) s.expiry_scan_at = SchedulerTime::min();
+        return true;
+    }
     for (const auto& flight : s.cpu) if (mark(flight->jobs)) return true;
     for (const auto& flight : s.flights) if (flight && mark(flight->jobs)) return true;
     return false;
@@ -552,24 +582,29 @@ bool HybridScheduler::poll() {
     s.accept_inbox();
     bool progress = s.reap();
     const auto now = SchedulerClock::now();
-    const auto expire = [&](auto& items) {
-        for (auto it = items.begin(); it != items.end();) {
-            if ((*it)->cancelled || elapsed(now, (*it)->planned) > s.cfg.p99_sla_us) {
-                auto job = std::move(*it);
-                it = items.erase(it);
-                s.dequeued(1);
-                s.emit(*job, s.terminal(*job, now), now);
-                progress = true;
-            } else {
-                ++it;
+    const bool track_expiry = s.track_pending_expiry();
+    if (!track_expiry || now >= s.expiry_scan_at) {
+        s.expiry_scan_at = SchedulerTime::max();
+        const auto expire = [&](auto& items) {
+            for (auto it = items.begin(); it != items.end();) {
+                if ((*it)->cancelled || now - (*it)->planned > Microseconds(s.cfg.p99_sla_us)) {
+                    auto job = std::move(*it);
+                    it = items.erase(it);
+                    s.dequeued(1);
+                    s.emit(*job, s.terminal(*job, now), now);
+                    progress = true;
+                } else {
+                    if (track_expiry) s.track_pending_deadline(**it);
+                    ++it;
+                }
             }
-        }
-    };
-    expire(s.queue);
-    expire(s.cpu_fallback);
+        };
+        expire(s.queue);
+        expire(s.cpu_fallback);
+    }
     // Limit each turn so future arrivals are observed even with deep queues.
     const auto budget = s.workers.size() + s.flights.size();
-    for (std::size_t i = 0; i < budget && s.dispatch(SchedulerClock::now()); ++i) progress = true;
+    for (std::size_t i = 0; i < budget && s.dispatch(); ++i) progress = true;
     if (s.signal) {
         auto ready = std::move(s.publications);
         guard.unlock();

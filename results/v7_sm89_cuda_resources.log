@@ -1,0 +1,142 @@
+
+member /home/wei/code/password/hykem/libhykem_gpu.a:gpu_backend.cu.o:
+
+Fatbin ptx code:
+================
+arch = sm_89
+code version = [8,7]
+host = linux
+compile_size = 64bit
+compressed
+ptxasOptions =
+
+Fatbin elf code:
+================
+arch = sm_89
+code version = [1,7]
+host = linux
+compile_size = 64bit
+
+Resource usage:
+ Common:
+  GLOBAL:0
+ Function hykem::(anonymous namespace)::empty_kernel():
+  REG:4 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:352 TEXTURE:0 SURFACE:0 SAMPLER:0
+
+member /home/wei/code/password/hykem/libhykem_gpu.a:gpu_batch.cu.o:
+
+Fatbin ptx code:
+================
+arch = sm_89
+code version = [8,7]
+host = linux
+compile_size = 64bit
+compressed
+ptxasOptions =
+
+Fatbin elf code:
+================
+arch = sm_89
+code version = [1,7]
+host = linux
+compile_size = 64bit
+
+Resource usage:
+ Common:
+  GLOBAL:0
+
+member /home/wei/code/password/hykem/libhykem_gpu.a:mlkem_cuda_baseline.cu.o:
+
+Fatbin ptx code:
+================
+arch = sm_89
+code version = [8,7]
+host = linux
+compile_size = 64bit
+compressed
+ptxasOptions =
+
+Fatbin elf code:
+================
+arch = sm_89
+code version = [1,7]
+host = linux
+compile_size = 64bit
+
+Resource usage:
+ Common:
+  GLOBAL:0 CONSTANT[3]:640
+ Function hykem::gpu_detail::(anonymous namespace)::mlkem_encode(hykem::gpu_detail::KernelArgs):
+  REG:22 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function hykem::gpu_detail::(anonymous namespace)::mlkem_intt(hykem::gpu_detail::KernelArgs):
+  REG:20 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function hykem::gpu_detail::(anonymous namespace)::mlkem_multiply(hykem::gpu_detail::KernelArgs):
+  REG:32 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function hykem::gpu_detail::(anonymous namespace)::mlkem_ntt(hykem::gpu_detail::KernelArgs):
+  REG:22 STACK:0 SHARED:0 LOCAL:0 CONSTANT[2]:48 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function hykem::gpu_detail::(anonymous namespace)::mlkem_noise_sample_decode(hykem::gpu_detail::KernelArgs):
+  REG:22 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function hykem::gpu_detail::(anonymous namespace)::mlkem_noise_xof(hykem::gpu_detail::KernelArgs):
+  REG:64 STACK:280 SHARED:0 LOCAL:0 CONSTANT[2]:8 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function hykem::gpu_detail::(anonymous namespace)::mlkem_matrix_sample(hykem::gpu_detail::KernelArgs):
+  REG:126 STACK:0 SHARED:0 LOCAL:0 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function hykem::gpu_detail::(anonymous namespace)::mlkem_matrix_xof(hykem::gpu_detail::KernelArgs):
+  REG:124 STACK:0 SHARED:0 LOCAL:0 CONSTANT[2]:8 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function hykem::gpu_detail::(anonymous namespace)::mlkem_hash(hykem::gpu_detail::KernelArgs):
+  REG:117 STACK:368 SHARED:0 LOCAL:0 CONSTANT[2]:8 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+
+member /home/wei/code/password/hykem/libhykem_gpu.a:mlkem_cuda_v2.cu.o:
+
+Fatbin ptx code:
+================
+arch = sm_89
+code version = [8,7]
+host = linux
+compile_size = 64bit
+compressed
+ptxasOptions =
+
+Fatbin elf code:
+================
+arch = sm_89
+code version = [1,7]
+host = linux
+compile_size = 64bit
+
+Resource usage:
+ Common:
+  GLOBAL:0 CONSTANT[3]:548
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_ntt_fused<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)2, 3u>(hykem::gpu_detail::KernelArgs):
+  REG:40 STACK:0 SHARED:3584 LOCAL:0 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_noise_decode_fused<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)2, 3u>(hykem::gpu_detail::KernelArgs):
+  REG:35 STACK:0 SHARED:0 LOCAL:0 CONSTANT[2]:8 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_matrix_gen_fused<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)2, 3u>(hykem::gpu_detail::KernelArgs):
+  REG:36 STACK:0 SHARED:0 LOCAL:0 CONSTANT[2]:8 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_warp_hash<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)2, 3u>(hykem::gpu_detail::KernelArgs):
+  REG:38 STACK:0 SHARED:0 LOCAL:0 CONSTANT[2]:8 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_ntt_fused<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)1, 3u>(hykem::gpu_detail::KernelArgs):
+  REG:40 STACK:0 SHARED:3584 LOCAL:0 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_noise_decode_fused<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)1, 3u>(hykem::gpu_detail::KernelArgs):
+  REG:35 STACK:0 SHARED:0 LOCAL:0 CONSTANT[2]:8 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_matrix_gen_fused<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)1, 3u>(hykem::gpu_detail::KernelArgs):
+  REG:36 STACK:0 SHARED:0 LOCAL:0 CONSTANT[2]:8 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_warp_hash<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)1, 3u>(hykem::gpu_detail::KernelArgs):
+  REG:38 STACK:0 SHARED:0 LOCAL:0 CONSTANT[2]:8 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_ntt_fused<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)0, 3u>(hykem::gpu_detail::KernelArgs):
+  REG:40 STACK:0 SHARED:3584 LOCAL:0 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_noise_decode_fused<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)0, 3u>(hykem::gpu_detail::KernelArgs):
+  REG:35 STACK:0 SHARED:0 LOCAL:0 CONSTANT[2]:8 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_matrix_gen_fused<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)0, 3u>(hykem::gpu_detail::KernelArgs):
+  REG:35 STACK:0 SHARED:0 LOCAL:0 CONSTANT[2]:8 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_warp_hash<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)0, 3u>(hykem::gpu_detail::KernelArgs):
+  REG:38 STACK:0 SHARED:0 LOCAL:0 CONSTANT[2]:8 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_ntt_fused<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)1, 4u>(hykem::gpu_detail::KernelArgs):
+  REG:40 STACK:0 SHARED:4608 LOCAL:0 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_noise_decode_fused<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)1, 4u>(hykem::gpu_detail::KernelArgs):
+  REG:35 STACK:0 SHARED:0 LOCAL:0 CONSTANT[2]:8 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_matrix_gen_fused<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)1, 4u>(hykem::gpu_detail::KernelArgs):
+  REG:36 STACK:0 SHARED:0 LOCAL:0 CONSTANT[2]:8 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function void hykem::gpu_detail::(anonymous namespace)::mlkem_warp_hash<(hykem::gpu_detail::(anonymous namespace)::WorkspaceLayout)1, 4u>(hykem::gpu_detail::KernelArgs):
+  REG:38 STACK:0 SHARED:0 LOCAL:0 CONSTANT[2]:8 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+
+member /home/wei/code/password/hykem/libhykem_gpu.a:mlkem_batch_validation.cpp.o:

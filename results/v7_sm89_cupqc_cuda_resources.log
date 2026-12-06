@@ -1,0 +1,28 @@
+member libhykem_cupqc.a:mlkem_cupqc.cu.o:
+
+Fatbin nvvm code:
+=================
+arch = sm_89
+code version = [1,64]
+host = linux
+compile_size = 64bit
+compressed
+nvvmOptions = -ftz=0 -prec_div=1 -prec_sqrt=1 -fmad=1
+
+member libhykem_cupqc.a:cmake_device_link.o:
+
+Fatbin elf code:
+================
+arch = sm_89
+code version = [1,7]
+host = linux
+compile_size = 64bit
+identifier = lto
+
+Resource usage:
+ Common:
+  GLOBAL:484 CONSTANT[3]:1280 CONSTANT[4]:24
+ Function __nv_static_36__9c5d56ad_14_mlkem_cupqc_cu_1610c34a__ZN5hykem10gpu_detail47_GLOBAL__N__9c5d56ad_14_mlkem_cupqc_cu_1610c34a18encapsulate_kernelIN5cupqc6detail19pqc_block_executionIJNS3_9AlgorithmILNS3_9algorithmE0EEENS3_16SecurityCategoryILj3EEENS3_8FunctionILNS3_8functionE1EEENS3_5BlockENS3_8BlockDimILj128ELj1ELj1EEEEEEEEvNS0_10KernelArgsE:
+  REG:96 STACK:0 SHARED:5152 LOCAL:0 CONSTANT[2]:72 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
+ Function __nv_static_36__9c5d56ad_14_mlkem_cupqc_cu_1610c34a__ZN5hykem10gpu_detail47_GLOBAL__N__9c5d56ad_14_mlkem_cupqc_cu_1610c34a18encapsulate_kernelIN5cupqc6detail19pqc_block_executionIJNS3_9AlgorithmILNS3_9algorithmE0EEENS3_16SecurityCategoryILj5EEENS3_8FunctionILNS3_8functionE1EEENS3_5BlockENS3_8BlockDimILj128ELj1ELj1EEEEEEEEvNS0_10KernelArgsE:
+  REG:96 STACK:0 SHARED:6688 LOCAL:0 CONSTANT[2]:80 CONSTANT[0]:440 TEXTURE:0 SURFACE:0 SAMPLER:0
