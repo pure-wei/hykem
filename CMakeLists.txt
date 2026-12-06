@@ -73,6 +73,8 @@ if(HYKEM_ENABLE_CUDA)
         add_executable(bench_full_offload benchmarks/bench_full_offload.cu)
         set_target_properties(bench_full_offload PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
         target_link_libraries(bench_full_offload PRIVATE hykem_gpu hykem_cpu hykem_workers Threads::Threads)
+        target_compile_definitions(bench_full_offload PRIVATE
+            HYKEM_V3_WORKERS="${CMAKE_CURRENT_SOURCE_DIR}/configs/bench_v3_workers.conf")
         hykem_warnings(bench_full_offload)
         # Keep the documented per-thread register envelope. On sm_120 with
         # CUDA 13.0 ptxas allocates 44 registers for the compact ML-KEM-768
@@ -207,6 +209,8 @@ if(BUILD_TESTING)
         set_target_properties(test_x25519_kernel PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
         target_link_libraries(test_x25519_kernel PRIVATE hykem_gpu hykem_cpu)
         add_test(NAME gpu_x25519 COMMAND test_x25519_kernel)
+        add_test(NAME gpu_full_offload COMMAND bench_full_offload --verify)
+        set_tests_properties(gpu_full_offload PROPERTIES TIMEOUT 120)
         set_tests_properties(gpu_x25519 PROPERTIES TIMEOUT 300)
         add_executable(test_gpu_mlkem_graph tests/test_gpu_mlkem_graph.cu)
         set_target_properties(test_gpu_mlkem_graph PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)

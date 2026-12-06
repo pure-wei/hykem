@@ -4,7 +4,9 @@
 
 namespace hykem::gpu_detail {
 
-// Fixed-stride ML-KEM keys already passed the caller's length check.
-void validate_mlkem_batch(Group group, const unsigned char* keys, unsigned count);
+// Keys may be packed or the first field of fixed-stride records.
+// The caller has checked the record lengths.
+void validate_mlkem_batch(Group group, const unsigned char* keys, unsigned count,
+                          std::size_t stride = 0);
 
 }  // namespace hykem::gpu_detail

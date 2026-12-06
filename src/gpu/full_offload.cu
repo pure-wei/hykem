@@ -1,8 +1,10 @@
 #include "full_offload.hpp"
 
+#include "mlkem_batch_validation.hpp"
 #include "x25519_cuda.hpp"
+#include "hykem/hybrid_cpu.hpp"
 
-#include <openssl/rand.h>
+#include <openssl/crypto.h>
 
 #include <algorithm>
 #include <array>
@@ -22,7 +24,9 @@ constexpr std::size_t peer_bytes = 32;                       // client X25519 pu
 constexpr std::size_t client_bytes = ek_bytes + peer_bytes;  // 1216
 // One uploaded record keeps every kernel stride identical so the batch needs a
 // single H2D copy, like the split path.
-constexpr std::size_t input_stride = ek_bytes + 4 * secret_bytes;   // 1280
+constexpr std::size_t coins_offset = client_bytes + secret_bytes;
+constexpr std::size_t scalar_offset = coins_offset + secret_bytes;
+constexpr std::size_t input_stride = scalar_offset + secret_bytes;
 constexpr std::size_t output_stride = ct_bytes + 4 * secret_bytes;  // 1216
 
 struct Slot {
@@ -37,6 +41,7 @@ struct Slot {
     unsigned char* host_output = nullptr;
     std::vector<cudaGraphExec_t> graphs;
     unsigned pending = 0;
+    std::uint64_t generation = 0;
 };
 
 }  // namespace
@@ -45,7 +50,7 @@ struct FullOffloadBackend::Impl {
     std::vector<unsigned> buckets;
     std::array<Slot, 2> slots;
     std::size_t workspace_bytes = 0;
-    std::size_t next = 0;
+    std::uint64_t next = 0;
 
     explicit Impl(const std::vector<unsigned>& sizes) : buckets(sizes) {
         if (buckets.empty() || buckets.front() == 0 ||
@@ -67,7 +72,7 @@ struct FullOffloadBackend::Impl {
             require_cuda(cudaMalloc(&slot.output, capacity * output_stride), "alloc batch output");
             require_cuda(cudaMalloc(&slot.actual, sizeof(unsigned)), "alloc batch count");
             require_cuda(cudaMalloc(&slot.workspace, workspace_bytes), "alloc batch workspace");
-            require_cuda(cudaMallocHost(&slot.host_input, capacity * input_stride), "pin batch input");
+            require_cuda(cudaMallocHost(&slot.host_input, capacity * input_stride + sizeof(unsigned)), "pin batch input");
             require_cuda(cudaMallocHost(&slot.host_output, capacity * output_stride), "pin batch output");
             require_cuda(cudaMemsetAsync(slot.actual, 0, sizeof(unsigned), slot.stream), "zero batch count");
             require_cuda(cudaMemsetAsync(slot.input, 0, capacity * input_stride, slot.stream), "zero batch input");
@@ -81,6 +86,7 @@ struct FullOffloadBackend::Impl {
 
     ~Impl() {
         for (auto& slot : slots) {
+            try { drain_slot(slot); } catch (...) { /* CUDA context may no longer be usable. */ }
             for (auto graph : slot.graphs) cudaGraphExecDestroy(graph);
             cudaFree(slot.input);
             cudaFree(slot.output);
@@ -101,7 +107,7 @@ struct FullOffloadBackend::Impl {
         KernelArgs args{};
         args.actual = slot.actual;
         args.ek = slot.input;
-        args.coins = slot.input + ek_bytes + 2 * secret_bytes;
+        args.coins = slot.input + coins_offset;
         args.ct = slot.output;
         args.ss = slot.output + ct_bytes;
         args.workspace = slot.workspace;
@@ -113,7 +119,7 @@ struct FullOffloadBackend::Impl {
 
         X25519Args xargs{};
         xargs.actual = slot.actual;
-        xargs.scalar = slot.input + ek_bytes + 3 * secret_bytes;
+        xargs.scalar = slot.input + scalar_offset;
         xargs.peer = slot.input + ek_bytes;
         xargs.input_stride = input_stride;
         xargs.server_public = slot.output + ct_bytes + secret_bytes;
@@ -145,27 +151,35 @@ struct FullOffloadBackend::Impl {
 
     Slot& acquire() {
         auto& slot = slots[next % slots.size()];
-        next += 1;
-        if (slot.pending != 0) {
-            require_cuda(cudaEventSynchronize(slot.done), "await busy batch");
-            // Discard an unread result before reusing the slot.
-            const auto abandoned = slot.pending;
-            slot.pending = 0;
-            cleanse(slot, abandoned);
-        }
-        // Reuse only after the previous wipe completed.
-        require_cuda(cudaStreamWaitEvent(slot.stream, slot.clean, 0), "await slot cleanse");
+        if (slot.pending != 0) throw std::logic_error("full offload slot still has an unread batch");
+        require_cuda(cudaEventSynchronize(slot.clean), "await slot cleanse");
+        slot.generation = ++next;
         return slot;
     }
 
-    // Wipe only the regions this batch touched; a 256-request slot must not
-    // charge a 1-request batch for wiping the whole capacity.
-    void cleanse(Slot& slot, unsigned count) const {
-        const auto stride = buckets.back() == 0 ? 0 : workspace_bytes / buckets.back();
-        cudaMemsetAsync(slot.input, 0, count * input_stride, slot.stream);
-        cudaMemsetAsync(slot.output, 0, count * output_stride, slot.stream);
-        cudaMemsetAsync(slot.workspace, 0, count * stride, slot.stream);
-        cudaEventRecord(slot.clean, slot.stream);
+    void cleanse(Slot& slot) const {
+        const auto count = slot.pending;
+        OPENSSL_cleanse(slot.host_input, count * input_stride);
+        OPENSSL_cleanse(slot.host_output, count * output_stride);
+        require_cuda(cudaMemsetAsync(slot.input, 0, count * input_stride, slot.stream), "wipe full batch input");
+        require_cuda(cudaMemsetAsync(slot.output, 0, count * output_stride, slot.stream), "wipe full batch output");
+        // SoA intermediate arrays are capacity-strided even for a small batch.
+        require_cuda(cudaMemsetAsync(slot.workspace, 0, workspace_bytes, slot.stream), "wipe full workspace");
+        require_cuda(cudaEventRecord(slot.clean, slot.stream), "record full cleanup");
+        slot.pending = 0;
+    }
+
+    void drain_slot(Slot& slot) const {
+        if (slot.pending != 0) {
+            const auto status = cudaStreamSynchronize(slot.stream);
+            if (status != cudaSuccess) {
+                OPENSSL_cleanse(slot.host_input, slot.pending * input_stride);
+                OPENSSL_cleanse(slot.host_output, slot.pending * output_stride);
+                require_cuda(status, "await abandoned full batch");
+            }
+            cleanse(slot);
+        }
+        require_cuda(cudaEventSynchronize(slot.clean), "drain full cleanup");
     }
 };
 
@@ -175,36 +189,50 @@ FullOffloadBackend::FullOffloadBackend(const std::vector<unsigned>& buckets)
 FullOffloadBackend::~FullOffloadBackend() = default;
 
 std::uint64_t FullOffloadBackend::submit(const unsigned char* shares, std::size_t bytes, unsigned count) {
+    return submit_impl(shares, bytes, count, nullptr, nullptr);
+}
+
+std::uint64_t FullOffloadBackend::submit_impl(const unsigned char* shares, std::size_t bytes, unsigned count,
+                                              const unsigned char* test_coins,
+                                              const unsigned char* test_scalars) {
     auto& impl = *impl_;
     if (shares == nullptr || count == 0 || count > impl.buckets.back() || bytes != count * client_bytes) {
         throw std::invalid_argument("invalid full offload batch input");
     }
+    gpu_detail::validate_mlkem_batch(Group::x25519_mlkem768, shares, count, client_bytes);
+    const auto random_bytes = count * secret_bytes;
+    SecretBytes fresh(test_coins == nullptr ? 2 * random_bytes : 0);
+    if (test_coins == nullptr) {
+        make_encapsulation_coins(fresh.data(), fresh.size());
+        test_coins = fresh.data();
+        test_scalars = fresh.data() + random_bytes;
+    }
     auto& slot = impl.acquire();
+    slot.pending = count;
     for (unsigned i = 0; i < count; ++i) {
         auto* record = slot.host_input + i * input_stride;
-        const auto* source = shares + i * client_bytes;
-        std::memcpy(record, source, ek_bytes);
-        std::memcpy(record + ek_bytes, source + ek_bytes, peer_bytes);
-        if (RAND_priv_bytes(record + ek_bytes + 2 * secret_bytes, 2 * secret_bytes) != 1) {
-            throw std::runtime_error("fresh coins for the full offload batch");
-        }
+        std::memcpy(record, shares + i * client_bytes, client_bytes);
+        std::memcpy(record + coins_offset, test_coins + i * secret_bytes, secret_bytes);
+        std::memcpy(record + scalar_offset, test_scalars + i * secret_bytes, secret_bytes);
     }
+    auto* host_count = slot.host_input + impl.buckets.back() * input_stride;
+    std::memcpy(host_count, &count, sizeof(count));
     require_cuda(cudaMemcpyAsync(slot.input, slot.host_input, count * input_stride,
                                  cudaMemcpyHostToDevice, slot.stream), "upload full batch");
-    require_cuda(cudaMemcpyAsync(slot.actual, &count, sizeof(count), cudaMemcpyHostToDevice, slot.stream),
+    require_cuda(cudaMemcpyAsync(slot.actual, host_count, sizeof(count), cudaMemcpyHostToDevice, slot.stream),
                  "upload batch count");
     const auto it = std::lower_bound(impl.buckets.begin(), impl.buckets.end(), count);
     require_cuda(cudaGraphLaunch(slot.graphs[std::distance(impl.buckets.begin(), it)], slot.stream),
                  "launch full graph");
     require_cuda(cudaEventRecord(slot.done, slot.stream), "record full batch completion");
-    slot.pending = count;
-    return reinterpret_cast<std::uintptr_t>(&slot);
+    return slot.generation;
 }
 
 void FullOffloadBackend::wait(std::uint64_t token, FullBatchTotals& out) {
     auto& impl = *impl_;
-    auto* slot = reinterpret_cast<Slot*>(static_cast<std::uintptr_t>(token));
-    if (slot == nullptr || slot->pending == 0) throw std::invalid_argument("invalid full offload token");
+    if (token == 0) throw std::invalid_argument("invalid full offload token");
+    auto* slot = &impl.slots[(token - 1) % impl.slots.size()];
+    if (slot->generation != token || slot->pending == 0) throw std::invalid_argument("stale full offload token");
     const auto count = slot->pending;
     require_cuda(cudaEventSynchronize(slot->done), "await full batch");
     require_cuda(cudaMemcpyAsync(slot->host_output, slot->output, count * output_stride,
@@ -212,9 +240,9 @@ void FullOffloadBackend::wait(std::uint64_t token, FullBatchTotals& out) {
     require_cuda(cudaStreamSynchronize(slot->stream), "await full batch download");
     out.count = count;
     out.ciphertext.resize(count * ct_bytes);
-    out.kem_secret.resize(count * secret_bytes);
+    out.kem_secret = SecretBytes(count * secret_bytes);
     out.server_public.resize(count * secret_bytes);
-    out.ecdhe_secret.resize(count * secret_bytes);
+    out.ecdhe_secret = SecretBytes(count * secret_bytes);
     out.ecdhe_ok.resize(count);
     for (unsigned i = 0; i < count; ++i) {
         const auto* record = slot->host_output + i * output_stride;
@@ -224,17 +252,11 @@ void FullOffloadBackend::wait(std::uint64_t token, FullBatchTotals& out) {
         std::memcpy(out.ecdhe_secret.data() + i * secret_bytes, record + ct_bytes + 2 * secret_bytes, secret_bytes);
         out.ecdhe_ok[i] = record[ct_bytes + 3 * secret_bytes];
     }
-    impl.cleanse(*slot, count);
-    slot->pending = 0;
+    impl.cleanse(*slot);
 }
 
 void FullOffloadBackend::drain() {
-    for (auto& slot : impl_->slots) {
-        if (slot.stream != nullptr) {
-            cudaStreamSynchronize(slot.stream);
-            slot.pending = 0;
-        }
-    }
+    for (auto& slot : impl_->slots) impl_->drain_slot(slot);
 }
 
 }  // namespace hykem

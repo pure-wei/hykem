@@ -186,15 +186,16 @@ Base `3f072e2` plus V3 working tree. Source and configuration SHA-256 `6cf1cdb69
 | 特性分支“0 栈溢出”结论 | `ladder4_fast`/`ladder2`/`int32` 均 STACK 0、LOCAL 0；但参考实现 `x25519_v1` 为 **STACK 2304 B**。默认实现无溢出。 | 保留 `ladder4_fast` 为默认，禁止 v1 进生产路径 |
 | 全卸载图与 `sla_full_gpu` | 三方合并在 `gpu_batch.cu` 有 14 处、调度器有 14 处语义冲突；V8 引擎与 V7 时代特性分支结构分叉。 | 未合并。不做无数据的加速比结论，不出 Fig 8 |
 
-## 2026-12-06 · Group A 全 GPU 卸载三方对照（supersedes 上一条「未合并」）
+## 2026-12-06 · Group A 闭合批量三方口径修正
 
-上一条记录的是合并不成；本轮改为**独立全卸载引擎**（`src/gpu/full_offload.cu`，双槽位、每批一次 H2D/D2H、每桶预捕获含 ML-KEM 与 X25519 两支路的 Graph），不复用 `BatchLayout`，主线 `split_mlkem` 未改。RTX 5090，`taskset -c 0,2,4,6`，7 轮 × 64 批交错。
+以 `b1684b2` 为基线，RTX 5090 / `sm_120`，CUDA 13.0.88，固定 `0,2,4,6`，八桶 7 轮 × 64 批交错。全卸载继续由独立 Graph 引擎完成两路设备计算，主线调度器与 GPU 算术内核保持原代码。 [完整修复报告](v8_sm120_full_offload_report.md)
 
 | 对照 | 证据 | 决策 |
 |---|---|---|
-| 全卸载正确性 | `bench_full_offload --verify`：GPU 产出的密文、服务端 X25519 公钥与两段秘密，经客户端 `finish()` 重建的会话密钥与 CPU 参考逐字节一致（8/8）。CTest **13/13**。 | 保留独立引擎 |
-| Full vs Split（B=1..256） | Split 在 B=4 起领先（1.82×），B=256 达 **26.85×**；Full 在 B=8 起才超过 CPU（1.42×），但**全批量落后 Split 2.0–3.0×**。 [CSV](v8_sm120_split_vs_full.csv) · [图](figures_sm120/fig8_split_vs_full_sm89_vs_sm120.pdf) | 主线继续用 Split |
-| 追不上 Split 的原因 | 单内核计时：`x25519_ladder4_fast` **307 µs/批且与批量无关**（`int32` 516 µs），同批 ML-KEM 仅 50–63 µs。梯子延迟进入每批关键路径。 | 记录为内核级限制；不归因于图结构 |
-| 跨硬件边界 | sm_89 归档：Full 在 **B=64** 反超 Split（1.51×）并超过 CPU（1.43×）。sm_120：Full 对 CPU 的交叉点前移到 **B=8**，但始终输给 Split。 | 保留「强 CPU 才需要全卸载」的边界结论 |
+| Split KEM-only → 完整 Split | 旧计时路径漏掉 X25519 keygen/derive、秘密拼接和 HKDF。修复后 B=128/256 Split p50 **2,581.8/5,202.1 µs**。B=128 的 CPU Tx **2,178.4 µs** 与归档的 2,215.8 µs 同量级。 | 撤销旧三方比较，保留完整生产工作量 |
+| Full GPU 结果回收 → 端到端协商 | 加入与 Split 相同的 FIPS 203 模数检查及收尾，Host/device/Scratch 清零计入批时延。旧轮次由各路分别执行，改为同轮轮换。 | 两条 GPU 路径均计至完成 HKDF、编码与清理 |
+| 独立正确性 → 三方字节级门禁 | CTest **14/14**。固定种子三方的密文、服务端公钥、拼接秘密和 HKDF 对 **594 条**逐字节一致，客户端复算一致，非规范公钥和低阶点均拒收。 | `--verify` 加入 CTest |
+| 修正后 Split / CPU | B=32 首个配对 p50/吞吐交叉，分别为 **1.209×/1.198×**，两项 95% CI 下界超过 1×。B≥64 的 p50 区间覆盖 1×。 | 保留同轮区间供闭合批量比较 |
+| 修正后 Full / CPU 与 Full / Split | 5090 从 **B=8** 同时交叉且两项区间均确认，这一优势持续到 256。B=128 对 CPU / Split 的 p50 加速为 **5.598×/3.765×**，B=256 为 **4.797×/4.830×**。sm_89 独立归档的首个交叉仍为 **B=64**。 | 保留 Full 作为 Group A 闭合批量候选，等待开放到达与完整 TLS 证据 |
 
-未交付：`sla_full_gpu` 开放到达与 TLS 全卸载（需改 V8 调度器，本轮按 A 方案未动），fig8 无开放到达面板。
+[配对 CSV](v8_sm120_split_vs_full.csv) · [Fig 8](figures_sm120/fig8_split_vs_full_sm89_vs_sm120.pdf)
