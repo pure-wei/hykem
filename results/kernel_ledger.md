@@ -175,3 +175,13 @@ Base `3f072e2` plus V3 working tree. Source and configuration SHA-256 `6cf1cdb69
 - `run_arch_suite.py`：`--ncu-fallback`、`--probe-batches`、无 SDK 时的 RTT 阶段、按组合并的 `stage_events`、CMake 架构校验。
 - `generate_paper_figures.py`：`tls_rtt.csv` 单独存在时不再误判为部分系统栈数据。
 - 新增 `scripts/generate_sm120_figures.py`（Fig 6 RTT、Fig 7 跨代）与 `scripts/summarize_sm120.py`（数据总表重算）。
+
+## 2026-12-06 · sm_120 全卸载内核移植（部分交付）
+
+基线 `5994e2e`。RTX 5090 / `sm_120`，CUDA 13.0.88，四核 `0,2,4,6`。本条目只覆盖内核层与门禁；图调度与开放到达未交付，详见 [移植报告](v8_sm120_full_offload_report.md)。
+
+| 对照 | 证据 | 决策 |
+|---|---|---|
+| `exp/gpu-full-offload` 的 X25519 内核 → 当前 sm_120 基线 | 三个源文件原样落位并原生编译。新增 `gpu_x25519` 测试：RFC 7748 KAT、338 组 OpenSSL 差分、低阶点拒收、守卫字节、100 次新鲜重放，四个实现全部通过。CTest **13/13**。 | 保留内核移植与测试 |
+| 特性分支“0 栈溢出”结论 | `ladder4_fast`/`ladder2`/`int32` 均 STACK 0、LOCAL 0；但参考实现 `x25519_v1` 为 **STACK 2304 B**。默认实现无溢出。 | 保留 `ladder4_fast` 为默认，禁止 v1 进生产路径 |
+| 全卸载图与 `sla_full_gpu` | 三方合并在 `gpu_batch.cu` 有 14 处、调度器有 14 处语义冲突；V8 引擎与 V7 时代特性分支结构分叉。 | 未合并。不做无数据的加速比结论，不出 Fig 8 |

@@ -39,6 +39,16 @@ inline constexpr bool uses_compact_transport(GpuImplementation implementation) {
 }
 enum class GpuExecution { eager, graph };
 
+// Full offload runs the ML-KEM and X25519 branches inside one CUDA Graph and
+// keeps the CPU out of the handshake path. Split keeps the engine's existing
+// ML-KEM-only batches with the CPU ECDHE.
+enum class GpuOffloadMode { split_mlkem, full_hybrid };
+enum class X25519Implementation { v1, int32, ladder2, ladder4_fast };
+inline constexpr auto default_x25519_implementation = X25519Implementation::ladder4_fast;
+inline constexpr std::size_t x25519_bytes = 32;
+const char* x25519_implementation_name(X25519Implementation implementation);
+X25519Implementation parse_x25519_implementation(std::string_view name);
+
 inline constexpr std::size_t mlkem768_ek_bytes = 1184;
 inline constexpr std::size_t mlkem768_ct_bytes = 1088;
 inline constexpr std::size_t mlkem_secret_bytes = 32;

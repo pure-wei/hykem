@@ -39,20 +39,34 @@ def f(value, digits=1, suffix=""):
 
 
 def closed_table(results):
+    """Closed batches with the paired speedup the report uses.
+
+    The report defines speedup as the median of same-round CPU/Graph p50
+    ratios, not the ratio of the two medians, so this table follows that
+    definition to keep both documents self-consistent.
+    """
     main = rows(results / "v8_sm120_groups_overlap.csv")
-    lines = ["| 组 | B | CPU p50/p99 µs | Graph p50/p99 µs | CPU→Graph p50 加速 |",
+    lines = ["| 组 | B | CPU p50/p99 µs | Graph p50/p99 µs | CPU→Graph p50 加速（逐轮配对） |",
              "|---|---:|---:|---:|---:|"]
     speedups = {}
     for letter, group in GROUPS.items():
         for batch in BUCKETS:
-            cpu = [r for r in main if r["group"] == group and r["path"] == "cpu_avx2_mt" and int(r["batch"]) == batch]
-            gpu = [r for r in main if r["group"] == group and r["path"] == "gpu_overlap_graph" and int(r["batch"]) == batch]
-            if not cpu or not gpu:
+            cpu = {int(r["round"]): num(r["p50_us"]) for r in main
+                   if r["group"] == group and r["path"] == "cpu_avx2_mt" and int(r["batch"]) == batch}
+            gpu = {int(r["round"]): num(r["p50_us"]) for r in main
+                   if r["group"] == group and r["path"] == "gpu_overlap_graph" and int(r["batch"]) == batch}
+            paired = [cpu[round_] / gpu[round_] for round_ in cpu.keys() & gpu.keys()
+                      if cpu[round_] and gpu[round_]]
+            if not paired:
                 continue
-            ratio = med(cpu, "p50_us") / med(gpu, "p50_us")
+            ratio = median(paired)
             speedups[group, batch] = ratio
-            lines.append(f"| {letter} | {batch} | {f(med(cpu,'p50_us'),0)}/{f(med(cpu,'p99_us'),0)} | "
-                         f"{f(med(gpu,'p50_us'),0)}/{f(med(gpu,'p99_us'),0)} | {ratio:.3f}× |")
+            all_cpu = [r for r in main if r["group"] == group and r["path"] == "cpu_avx2_mt"
+                       and int(r["batch"]) == batch]
+            all_gpu = [r for r in main if r["group"] == group and r["path"] == "gpu_overlap_graph"
+                       and int(r["batch"]) == batch]
+            lines.append(f"| {letter} | {batch} | {f(med(all_cpu,'p50_us'),0)}/{f(med(all_cpu,'p99_us'),0)} | "
+                         f"{f(med(all_gpu,'p50_us'),0)}/{f(med(all_gpu,'p99_us'),0)} | {ratio:.3f}× |")
     return lines, speedups
 
 
@@ -116,19 +130,30 @@ def budget_table(results):
 
 
 def tls_table(results):
+    """p99 in microseconds; GPU share is the offloaded KEM fraction.
+
+    The TLS table records offload as `gpu_requests / connections`; it has no
+    `gpu_success_ratio` column, so the share must be derived from those two,
+    not from the open-loop column of the same name.
+    """
     data = rows(results / "v8_sm120_tls_handshake.csv")
-    lines = ["| 并发 | 组 | native p99 | fixed p99 | SLA p99 | GPU 份额 |", "|---:|---|---:|---:|---:|---:|"]
+    lines = ["| 并发 | 组 | native p99 µs | fixed p99 µs | SLA p99 µs | fixed GPU 份额 | SLA GPU 份额 |",
+             "|---:|---|---:|---:|---:|---:|---:|"]
     for concurrency in (64, 128, 256):
         for letter, group in GROUPS.items():
             cells = []
             for mode in ("native_openssl_tls", "hykem_async_tls_fixed", "hykem_async_tls_sla"):
                 sel = [r for r in data if r["group"] == group and r["mode"] == mode
                        and int(r["concurrency"]) == concurrency]
-                cells.append(f(med(sel, "p99_us"), 1, " ms") if med(sel, "p99_us") else "—")
-            share = [r for r in data if r["group"] == group and r["mode"] == "hykem_async_tls_sla"
-                     and int(r["concurrency"]) == concurrency]
-            lines.append(f"| {concurrency} | {letter} | " + " | ".join(cells) + " | "
-                         f"{f((med(share,'gpu_success_ratio') or 0)*100,1)}% |")
+                cells.append(f(med(sel, "p99_us"), 0))
+            shares = []
+            for mode in ("hykem_async_tls_fixed", "hykem_async_tls_sla"):
+                sel = [r for r in data if r["group"] == group and r["mode"] == mode
+                       and int(r["concurrency"]) == concurrency]
+                connections = med(sel, "connections") or 1
+                shares.append(f(100 * (med(sel, "gpu_requests") or 0) / connections, 1, "%"))
+            lines.append(f"| {concurrency} | {letter} | " + " | ".join(cells)
+                         + " | " + " | ".join(shares) + " |")
     return lines
 
 
