@@ -14,6 +14,7 @@ import matplotlib
 matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
 from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter, PercentFormatter
 import numpy as np
 
@@ -55,6 +56,23 @@ CUPQC_CLOSED = ((CPU, "liboqs_avx2"), *((GRAPH, impl) for impl in CUPQC_IMPLS))
 CUPQC_POLICIES = (CPU, "sla_hybrid_cuda_v2", "sla_hybrid_cupqc")
 CUPQC_TLS = ("native_openssl_tls", "hykem_async_tls_sla_cuda_v2", "hykem_async_tls_sla_cupqc")
 CUPQC_WORKLOADS = ("Closed\nB=128", "Steady\n5 ms", "Burst\n5 ms", "TLS\n128")
+LEGACY_IMPL = "cuda_v2_legacy"
+SYSTEM_FILES = {
+    "open": "system_open_loop.csv",
+    "tls": "system_tls.csv",
+    "rtt": "tls_rtt.csv",
+    "colocation": "gpu_colocation.csv",
+}
+SYSTEM_GROUPS = {letter: GROUPS[letter] for letter in ("A", "B")}
+SYSTEM_SCENARIOS = ("Steady", "Burst")
+SYSTEM_POLICIES = (CPU, "raw_cupqc_fixed", "hykem_sla_cupqc", "hykem_sla_cuda_v2")
+SYSTEM_TLS = (CUPQC_TLS[0], "raw_cupqc_tls", CUPQC_TLS[2], CUPQC_TLS[1])
+SYSTEM_LABELS = ("CPU / native TLS", "Raw cuPQC", "HyKEM (cuPQC)", "HyKEM (cuda_v2)")
+SYSTEM_COLORS = (POLICY_COLORS[0], "#8C60A3", POLICY_COLORS[2], POLICY_COLORS[1])
+SYSTEM_CONCURRENCIES = (64, 128)
+COLOCATION_BATCHES = (16, 32)
+STREAM_COUNTS = (1, 2, 4, 8)
+RTTS = (0, 1, 10)
 
 
 def input_files(results, arch, revision):
@@ -85,19 +103,33 @@ def cupqc_inputs(results, tag, required=False):
     return None
 
 
-def latest_cupqc_tag(results, arch):
+def system_inputs(results, tag, required=False):
+    paths = {key: results / f"{tag}_{name}" for key, name in SYSTEM_FILES.items()}
+    missing = [path.name for path in paths.values() if not path.is_file()]
+    if not missing:
+        return paths
+    if required or len(missing) < len(paths):
+        raise ValueError(f"missing {tag} V8 inputs: {', '.join(missing)}")
+    return None
+
+
+def latest_cupqc_tag(results, arch, require_system=False):
     suffix = arch.replace("_", "")
     pattern = re.compile(rf"(v(\d+)_{suffix})_cupqc_events\.csv")
     matches = [pattern.fullmatch(path.name) for path in results.glob(f"v*_{suffix}_cupqc_events.csv")]
     tags = sorted((match for match in matches if match), key=lambda match: int(match[2]), reverse=True)
     for match in tags:
         tag = match[1]
-        if all((results / f"{tag}_{name}").is_file() for name in CUPQC_FILES.values()):
+        files = list(CUPQC_FILES.values())
+        if require_system:
+            files.extend(SYSTEM_FILES.values())
+        if all((results / f"{tag}_{name}").is_file() for name in files):
             return tag
-    raise ValueError(f"no complete {arch} cuPQC comparison in {results}")
+    stage = "V8 system-stack" if require_system else "cuPQC"
+    raise ValueError(f"no complete {arch} {stage} comparison in {results}")
 
 
-def read_csv(path, fields):
+def read_csv(path, fields, nullable=()):
     with path.open(encoding="utf-8", newline="") as source:
         reader = csv.DictReader(source)
         headers = reader.fieldnames or []
@@ -105,7 +137,8 @@ def read_csv(path, fields):
         if missing or len(headers) != len(set(headers)):
             raise ValueError(f"{path}: missing required fields {sorted(missing)} or repeated headers")
         rows = list(reader)
-    if not rows or any(None in row or any(row[field] in (None, "") for field in fields) for row in rows):
+    if not rows or any(None in row or any(row[field] is None or (row[field] == "" and field not in nullable)
+                                          for field in fields) for row in rows):
         raise ValueError(f"{path}: empty data or malformed rows")
     return rows
 
@@ -259,27 +292,52 @@ def cupqc_events(path):
               "cpu_affinity")
     index = defaultdict(dict)
     masks = set()
-    for row in read_csv(path, fields):
+    registers = defaultdict(set)
+    rows = read_csv(path, fields)
+    trial_numbers = range(1, 8) if "round" in rows[0] else (1,)
+    implementations = CUPQC_IMPLS
+    if any(row["implementation"] == LEGACY_IMPL for row in rows):
+        implementations = (*CUPQC_IMPLS, LEGACY_IMPL)
+    for row in rows:
         key = row["group"], int(row["batch"]), row["implementation"]
-        if key[0] not in GROUPS.values() or key[1] not in BUCKETS or key[2] not in CUPQC_IMPLS:
+        trial = int(row.get("round", 1))
+        if key[0] not in GROUPS.values() or key[1] not in BUCKETS or key[2] not in implementations or trial not in trial_numbers:
             raise ValueError(f"{path}: unexpected CUDA Event workload in {key}")
         masks.add(row["cpu_affinity"])
-        insert(index, key, int(row["replay"]), row)
+        insert(index, (*key, trial), int(row["replay"]), row)
+        if key[2] in CUPQC_IMPLS and row.get("peak_registers_per_thread"):
+            registers[key[0], key[2]].add(int(row["peak_registers_per_thread"]))
     if len(masks) != 1 or len(next(iter(masks)).split(",")) != 4:
         raise ValueError(f"{path}: cuPQC comparison requires one four-core mask")
-    result = {}
+    result, effects = {}, []
+    rng = np.random.default_rng(2028)
     for letter, group in GROUPS.items():
         for batch in BUCKETS:
-            count = len(index[group, batch, CUPQC_IMPLS[0]])
+            count = len(index[group, batch, CUPQC_IMPLS[0], 1])
             if count < 2:
                 raise ValueError(f"{path}: expected multiple CUDA Event replays for {group}, B={batch}")
-            for impl in CUPQC_IMPLS:
-                samples = rounds(index, (group, batch, impl), count)
-                workspace = {number(row, "workspace_bytes_per_request") for row in samples}
+            kernel_round_medians = {}
+            for impl in implementations:
+                samples = [rounds(index, (group, batch, impl, trial), count) for trial in trial_numbers]
+                workspace = {number(row, "workspace_bytes_per_request") for trial in samples for row in trial}
                 if len(workspace) != 1:
                     raise ValueError(f"{path}: varying workspace for {group}, B={batch}, {impl}")
-                result[letter, batch, impl] = mid(samples, "kernel_us", positive=True), workspace.pop(), count
-    return result, masks.pop()
+                medians = [mid(trial, "kernel_us", positive=True) for trial in samples]
+                kernel_round_medians[impl] = medians
+                result[letter, batch, impl] = median(medians), workspace.pop(), count * len(trial_numbers)
+            if len(trial_numbers) > 1:
+                native, vendor = CUPQC_IMPLS
+                fixed = np.asarray(kernel_round_medians[native])
+                for label, implementation in (("cuPQC", vendor), (r"Legacy cuda\_v2", LEGACY_IMPL)):
+                    if implementation in kernel_round_medians:
+                        values = np.asarray(kernel_round_medians[implementation]) / fixed
+                        estimate, low, high = bootstrap_medians(values[:, None], rng)[0]
+                        effects.append([letter, batch, label, f"{estimate:.3f} [{low:.3f}, {high:.3f}]"])
+    if any(len(values) != 1 for values in registers.values()):
+        raise ValueError(f"{path}: peak register usage varies within a group/backend")
+    peaks = {(letter, impl): next(iter(registers[group, impl]))
+             for letter, group in GROUPS.items() for impl in CUPQC_IMPLS if (group, impl) in registers}
+    return result, masks.pop(), peaks, effects
 
 
 def cupqc_closed(path, affinity):
@@ -306,7 +364,7 @@ def cupqc_closed(path, affinity):
     return result
 
 
-def cupqc_open(path, arch, affinity):
+def open_comparison(path, arch, affinity, groups, scenarios, policies, trials):
     fields = ("arch", "group", "scenario", "sla_us", "policy", "target_rate", "round", "sustainable",
               "goodput", "p99_us", "cpu_affinity")
     index = defaultdict(dict)
@@ -314,8 +372,8 @@ def cupqc_open(path, arch, affinity):
     for row in read_csv(path, fields):
         group, scene, sla, policy = row["group"], row["scenario"], int(row["sla_us"]), row["policy"]
         key = group, scene, sla, policy
-        if (row["arch"] != arch or group not in GROUPS.values() or scene not in SCENARIOS
-                or sla not in SLAS or policy not in CUPQC_POLICIES):
+        if (row["arch"] != arch or group not in groups.values() or scene not in scenarios
+                or sla not in SLAS or policy not in policies):
             raise ValueError(f"{path}: unexpected open-loop workload in {key}")
         if row["cpu_affinity"] != affinity:
             raise ValueError(f"{path}: different CPU mask in {key}")
@@ -326,23 +384,42 @@ def cupqc_open(path, arch, affinity):
         rates[key].add(rate)
         insert(index, (*key, rate), int(row["round"]), row)
     result = {}
-    for letter, group in GROUPS.items():
-        for scene in SCENARIOS:
+    for letter, group in groups.items():
+        for scene in scenarios:
             for sla in SLAS:
                 grid = rates[group, scene, sla, CPU]
                 if not grid:
                     raise ValueError(f"{path}: missing offered-rate grid for {group}, {scene}, {sla} µs")
-                for label, policy in zip(CUPQC_ROUTES, CUPQC_POLICIES):
+                for policy in policies:
                     key = group, scene, sla, policy
                     if rates[key] != grid:
                         raise ValueError(f"{path}: non-matching offered-rate grid for {key}")
-                    best = None
-                    for rate in sorted(grid):
-                        samples = rounds(index, (*key, rate), 3)
-                        if all(row["sustainable"] == "1" for row in samples):
-                            best = mid(samples, "goodput"), mid(samples, "p99_us"), rate
-                    result[letter, scene, sla, label] = best
+                    result[letter, scene, sla, policy] = {
+                        rate: rounds(index, (*key, rate), trials) for rate in sorted(grid)
+                    }
+                for rate in grid:
+                    routes = [result[letter, scene, sla, policy][rate] for policy in policies]
+                    if any(len({row.get("arrivals") for row in trial}) != 1 for trial in zip(*routes)):
+                        raise ValueError(f"{path}: unmatched arrival counts for {group}, {scene}, {sla} µs, {rate}/s")
     return result
+
+
+def passing_rates(grid):
+    return {rate for rate, samples in grid.items() if all(row["sustainable"] == "1" for row in samples)}
+
+
+def highest_sustainable(grid):
+    rates = passing_rates(grid)
+    if rates:
+        rate = max(rates)
+        return mid(grid[rate], "goodput"), mid(grid[rate], "p99_us"), rate
+    return None
+
+
+def cupqc_open(path, arch, affinity):
+    raw = open_comparison(path, arch, affinity, GROUPS, SCENARIOS, CUPQC_POLICIES, 3)
+    labels = dict(zip(CUPQC_POLICIES, CUPQC_ROUTES))
+    return {(*key[:-1], labels[key[-1]]): highest_sustainable(grid) for key, grid in raw.items()}
 
 
 def cupqc_tls(path, affinity):
@@ -368,6 +445,79 @@ def cupqc_tls(path, affinity):
     return result
 
 
+def system_tls_data(path, affinity, rtt=False):
+    fields = ("group", "mode", "round", "concurrency", "connections", "cpu_affinity", "workers",
+              "handshakes_per_s", "p50_us", "p99_us", "cpu_us_per_handshake", "process_cpu_us_per_handshake")
+    if rtt:
+        fields += ("rtt_ms", "server_negotiation_p50_us", "server_negotiation_share_p50_pct",
+                   "server_negotiation_rtt_p50_pct", "injected_link_p50_us")
+    modes = CUPQC_TLS if rtt else SYSTEM_TLS
+    concurrencies = (128,) if rtt else SYSTEM_CONCURRENCIES
+    delays = RTTS if rtt else (0,)
+    rtt_ratio = "server_negotiation_rtt_p50_pct"
+    index = defaultdict(dict)
+    for row in read_csv(path, fields, nullable=(rtt_ratio,) if rtt else ()):
+        count, delay = int(row["concurrency"]), int(row.get("rtt_ms", 0))
+        key = row["group"], count, delay, row["mode"]
+        if key[0] not in SYSTEM_GROUPS.values() or count not in concurrencies or delay not in delays or key[-1] not in modes:
+            raise ValueError(f"{path}: unexpected V8 TLS workload in {key}")
+        if int(row["connections"]) < count or row["cpu_affinity"] != affinity or int(row["workers"]) != 4:
+            raise ValueError(f"{path}: different CPU budget or invalid connection count for {key}")
+        if rtt and (number(row, "server_negotiation_share_p50_pct") > 100
+                    or (delay == 0 and number(row, "injected_link_p50_us") != 0)):
+            raise ValueError(f"{path}: invalid simulated link measurements for {key}")
+        if rtt and delay > 0:
+            number(row, rtt_ratio)
+        insert(index, key, int(row["round"]), row)
+    result = {}
+    for letter, group in SYSTEM_GROUPS.items():
+        for count in concurrencies:
+            expected_workload = {(row["connections"], row["workers"], row["cpu_affinity"])
+                                 for delay in delays for mode in modes
+                                 for row in rounds(index, (group, count, delay, mode), 5)}
+            if len(expected_workload) != 1:
+                raise ValueError(f"{path}: unmatched TLS connection counts for {group}, C={count}")
+            for delay in delays:
+                for mode in modes:
+                    result[letter, count, delay, mode] = rounds(index, (group, count, delay, mode), 5)
+    return result
+
+
+def colocation_data(path, affinity):
+    fields = ("group", "implementation", "streams", "batch", "round", "order", "batches", "requests_per_s",
+              "p50_us", "p95_us", "p99_us", "workspace_bytes_per_request", "cpu_affinity")
+    index = defaultdict(dict)
+    letters = {name: letter for letter, name in GROUPS.items()}
+    for row in read_csv(path, fields):
+        name, batch, streams, impl = row["group"], int(row["batch"]), int(row["streams"]), row["implementation"]
+        if name not in letters or batch not in COLOCATION_BATCHES or streams not in STREAM_COUNTS or impl not in CUPQC_IMPLS:
+            raise ValueError(f"{path}: unexpected co-location workload in {row}")
+        if row["cpu_affinity"] != affinity or int(row["batches"]) <= 0:
+            raise ValueError(f"{path}: different CPU mask or invalid batch count in {row}")
+        insert(index, (letters[name], batch, streams, impl), int(row["round"]), row)
+    groups = {key[0] for key in index}
+    if not groups.intersection(SYSTEM_GROUPS) or "C" not in groups:
+        raise ValueError(f"{path}: co-location requires both ML-KEM-768 and ML-KEM-1024")
+    result = {}
+    for letter in sorted(groups):
+        for batch in COLOCATION_BATCHES:
+            for streams in STREAM_COUNTS:
+                keys = [(letter, batch, streams, impl) for impl in CUPQC_IMPLS]
+                routes = [rounds(index, key, 7) for key in keys]
+                for trial in zip(*routes):
+                    if len({row["batches"] for row in trial}) != 1 or len({row["order"] for row in trial}) != len(trial):
+                        raise ValueError(f"{path}: unmatched co-location batch count or order at {keys[0][:-1]}")
+                result.update(zip(keys, routes))
+    return result
+
+
+def bootstrap_medians(data, rng):
+    indices = rng.integers(0, len(data), size=(20_000, len(data)))
+    draws = np.median(data[indices], axis=1)
+    lower, upper = np.quantile(draws, (0.025, 0.975), axis=0)
+    return np.stack((np.median(data, axis=0), lower, upper), axis=1)
+
+
 def bootstrap(pair, rng):
     cpu, candidate = pair
     data = np.array([
@@ -375,10 +525,24 @@ def bootstrap(pair, rng):
          number(host, "p50_us", True) / number(gpu, "p50_us", True)]
         for host, gpu in zip(cpu, candidate)
     ])
-    indices = rng.integers(0, len(data), size=(20_000, len(data)))
-    draws = np.median(data[indices], axis=1)
-    lower, upper = np.quantile(draws, (0.025, 0.975), axis=0)
-    return np.stack((np.median(data, axis=0), lower, upper), axis=1)
+    return bootstrap_medians(data, rng)
+
+
+def paired_intervals(control, candidate, rate_field, rng):
+    data = np.array([
+        [number(active, rate_field, True) / number(raw, rate_field, True),
+         number(raw, "p99_us", True) / number(active, "p99_us", True)]
+        for raw, active in zip(control, candidate)
+    ])
+    return bootstrap_medians(data, rng)
+
+
+def format_intervals(estimates):
+    return [f"{value:.3f} [{low:.3f}, {high:.3f}]" for value, low, high in estimates]
+
+
+def paired_effect(control, candidate, rate_field, rng):
+    return format_intervals(paired_intervals(control, candidate, rate_field, rng))
 
 
 def booktabs(headers, rows):
@@ -606,12 +770,13 @@ def figure_tls(out, tag, data):
          + booktabs(["Group", "Concurrent", "Route", "Handshake/s", "Negotiation share", "Worker CPU", "Process CPU"], table), title, tag)
 
 
-def figure_cupqc(out, tag, events, closed, arrivals, tls, affinity):
+def figure_cupqc(out, tag, events, closed, arrivals, tls, affinity, colocation=None, event_effects=()):
     title = "HyKEM CUDA and NVIDIA cuPQC"
     figure = plt.figure(figsize=(12.0, 9.2), layout="constrained")
     grid = figure.add_gridspec(4, 2, height_ratios=(1, 1, 1, 0.17), width_ratios=(1, 1.35))
     figure.suptitle(title)
     kernel_table, end_to_end_table = [], []
+    has_legacy = ("A", BUCKETS[0], LEGACY_IMPL) in events
     figure_has_gaps = False
     for i, (letter, group) in enumerate(GROUPS.items()):
         kernel = figure.add_subplot(grid[i, 0])
@@ -619,15 +784,22 @@ def figure_cupqc(out, tag, events, closed, arrivals, tls, affinity):
         for impl, marker, color in zip(CUPQC_IMPLS, ("o", "s"), POLICY_COLORS[1:]):
             values = [events[letter, batch, impl][0] for batch in BUCKETS]
             kernel.plot(BUCKETS, values, marker=marker, markersize=4, color=color)
+        if has_legacy:
+            values = [events[letter, batch, LEGACY_IMPL][0] for batch in BUCKETS]
+            kernel.plot(BUCKETS, values, marker="^", markersize=3.5, color="#6B7280", linestyle=":")
         for batch in BUCKETS:
             custom, vendor = (events[letter, batch, impl] for impl in CUPQC_IMPLS)
-            kernel_table.append([letter, batch, custom[2], f"{custom[0]:.2f}", f"{vendor[0]:.2f}",
-                                 f"{custom[1]:g}", f"{vendor[1]:g}"])
+            row = [letter, batch, custom[2], f"{custom[0]:.2f}", f"{vendor[0]:.2f}", f"{custom[1]:g}", f"{vendor[1]:g}"]
+            if has_legacy:
+                old_time, old_scratch, _ = events[letter, batch, LEGACY_IMPL]
+                row.extend((f"{old_time:.2f}", f"{old_scratch:g}"))
+            kernel_table.append(row)
         workspaces = [events[letter, 128, impl][1] / 1024 for impl in CUPQC_IMPLS]
         rank = 1024 if group.endswith("1024") else 768
-        kernel.set_title(f"Group {letter} · ML-KEM-{rank}\n"
-                         f"Workspace at B=128: {workspaces[0]:.2f} / {workspaces[1]:.2f} KiB per request",
-                         loc="left", fontsize=9.5)
+        workspace_title = f"Workspace at B=128: {workspaces[0]:.2f} / {workspaces[1]:.2f} KiB per request"
+        if has_legacy:
+            workspace_title += f" (legacy {events[letter, 128, LEGACY_IMPL][1] / 1024:.2f})"
+        kernel.set_title(f"Group {letter} · ML-KEM-{rank}\n{workspace_title}", loc="left", fontsize=9.5)
         kernel.set(xscale="log", ylabel="CUDA Event kernel interval (µs)")
         kernel.set_xticks(BUCKETS, BUCKETS)
         kernel.xaxis.set_minor_formatter(NullFormatter())
@@ -659,22 +831,228 @@ def figure_cupqc(out, tag, events, closed, arrivals, tls, affinity):
         workload.set_xticks(positions, CUPQC_WORKLOADS)
 
     handles, _ = workload.get_legend_handles_labels()
-    legend_panel(figure.add_subplot(grid[-1, :]), handles, len(CUPQC_ROUTES))
+    if has_legacy:
+        handles.append(Line2D([], [], color="#6B7280", linestyle=":", marker="^", label="Legacy cuda_v2"))
+    legend_panel(figure.add_subplot(grid[-1, :]), handles, len(handles))
     affinity_line = f"{tag} · CPU affinity {affinity}. Workspace lists cuda_v2 / cuPQC."
     open_method = "Open-loop bars use the highest tested offered rate passing all three trials."
     if figure_has_gaps:
         open_method += " × marks a route with no qualifying rate."
-    figure.supxlabel(f"{affinity_line}\n{open_method}", fontsize=9)
+    footnotes = [affinity_line, open_method]
+    coloc_summary = []
+    if colocation:
+        for letter in GROUPS:
+            if (letter, 32, 8, CUPQC_IMPLS[0]) in colocation:
+                rates = [mid(colocation[letter, 32, 8, impl], "requests_per_s", True) for impl in CUPQC_IMPLS]
+                coloc_summary.append((letter, *rates))
+        detail = " · ".join(f"Group {letter} {native / 1000:.1f} / {vendor / 1000:.1f}"
+                            for letter, native, vendor in coloc_summary)
+        footnotes.append(f"Co-location, 8 streams × 32 requests, k req/s (cuda_v2 / cuPQC) · {detail}")
+    figure.supxlabel("\n".join(footnotes), fontsize=8.5)
 
-    tex = "\n\n".join((
+    kernel_headers = ["Group", "$B$", "Replays", r"cuda\_v2 ($\mu$s)", r"cuPQC ($\mu$s)", r"cuda\_v2 (B)", "cuPQC (B)"]
+    if has_legacy:
+        kernel_headers.extend((r"Legacy ($\mu$s)", "Legacy (B)"))
+    tex = [
         "% CUDA Event kernel medians in microseconds. Workspace is device scratch bytes per request.",
-        booktabs(["Group", "$B$", "Replays", r"cuda\_v2 ($\mu$s)", r"cuPQC ($\mu$s)", r"cuda\_v2 (B)", "cuPQC (B)"],
-                 kernel_table),
+        booktabs(kernel_headers, kernel_table),
         "% Closed-batch medians use seven rounds and TLS medians use five. Open-loop goodput and p99\n"
         "% use three rounds at the highest tested offered rate passing sustainability and the SLA in every round.",
         booktabs(["Group", "Workload", "Route", "Operations/s", r"p99 ($\mu$s)", "Offered/s"], end_to_end_table),
+    ]
+    if event_effects:
+        tex.extend(("% Median of seven round medians. Each pair uses the same group's batch and round.\n"
+                    "% Kernel speedup is control/cuda_v2 with a 95\\% paired percentile interval.",
+                    booktabs(["Group", "$B$", "Control", r"cuda\_v2 kernel speedup"], event_effects)))
+    if coloc_summary:
+        tex.extend(("% Co-location throughput median across seven paired rounds at eight streams, B=32.",
+                    booktabs(["Group", r"cuda\_v2 (req/s)", "cuPQC (req/s)"],
+                             [(letter, f"{native:.0f}", f"{vendor:.0f}") for letter, native, vendor in coloc_summary])))
+    save(figure, out / "fig5_cupqc_comparison", "\n\n".join(tex), title, tag)
+
+
+def stack_bars(axes, categories, routes, scales, labels):
+    positions = np.arange(len(categories))
+    width = 0.2
+    for metric, (ax, scale, label) in enumerate(zip(axes, scales, labels)):
+        axes_style(ax)
+        for index, (legend, color, samples) in enumerate(zip(SYSTEM_LABELS, SYSTEM_COLORS, routes)):
+            offsets = positions + (index - 1.5) * width
+            values = [sample[metric] / scale if sample else math.nan for sample in samples]
+            ax.bar(offsets, values, width=0.92 * width, color=color, label=legend)
+            missing = [offset for offset, sample in zip(offsets, samples) if sample is None]
+            if missing:
+                ax.scatter(missing, np.zeros(len(missing)), color=color, marker="x", clip_on=False, zorder=4)
+        ax.set(ylabel=label, ylim=(0, None))
+        ax.set_xticks(positions, categories if metric == len(axes) - 1 else [])
+
+
+def system_tables(arrivals, tls, colocation, coloc_intervals, rtt):
+    rng = np.random.default_rng(2026)
+    open_rows, open_effects = [], []
+    for letter in SYSTEM_GROUPS:
+        for scenario in SYSTEM_SCENARIOS:
+            for sla in SLAS:
+                key = letter, scenario, sla
+                grids = [arrivals[(*key, policy)] for policy in SYSTEM_POLICIES]
+                for label, grid in zip(SYSTEM_LABELS, grids):
+                    point = highest_sustainable(grid)
+                    cells = (f"{point[2]}", f"{point[0]:.0f}", f"{point[1] / 1000:.3f}") if point else ("--", "--", "--")
+                    open_rows.append([letter, scenario, sla // 1000, label.replace("_", r"\_"), *cells])
+                raw = grids[1]
+                for label, grid in zip(SYSTEM_LABELS[2:], grids[2:]):
+                    common = passing_rates(raw) & passing_rates(grid)
+                    offered = max(common) if common else None
+                    estimate = paired_effect(raw[offered], grid[offered], "goodput", rng) if offered else ("--", "--")
+                    open_effects.append([letter, scenario, sla // 1000, label.replace("_", r"\_"),
+                                         offered or "--", *estimate])
+    tls_rows, tls_effects = [], []
+    for letter in SYSTEM_GROUPS:
+        for count in SYSTEM_CONCURRENCIES:
+            raw = tls[letter, count, 0, SYSTEM_TLS[1]]
+            for index, (mode, label) in enumerate(zip(SYSTEM_TLS, SYSTEM_LABELS)):
+                rows = tls[letter, count, 0, mode]
+                throughput = f"{mid(rows, 'handshakes_per_s', True):.0f}"
+                wall = [f"{mid(rows, field, True) / 1000:.3f}" for field in ("p50_us", "p99_us")]
+                cpu = [f"{mid(rows, field, True):.1f}" for field in ("cpu_us_per_handshake", "process_cpu_us_per_handshake")]
+                tls_rows.append([letter, count, label.replace("_", r"\_"), throughput, *wall, *cpu])
+                if index >= 2:
+                    tls_effects.append([letter, count, label.replace("_", r"\_"),
+                                        *paired_effect(raw, rows, "handshakes_per_s", rng)])
+    coloc_rows, coloc_effects = [], []
+    for letter, batch, streams, impl in colocation:
+        rows = colocation[letter, batch, streams, impl]
+        throughput = f"{mid(rows, 'requests_per_s', True):.0f}"
+        tails = [f"{mid(rows, field, True):.1f}" for field in ("p50_us", "p95_us", "p99_us")]
+        name = r"cuda\_v2" if impl == "cuda_v2" else "cuPQC"
+        coloc_rows.append([letter, batch, streams, name, throughput, *tails])
+        if impl == "cuda_v2":
+            coloc_effects.append([letter, batch, streams, *format_intervals(coloc_intervals[letter, batch, streams])])
+    rtt_rows = []
+    rtt_labels = dict(zip(SYSTEM_TLS, SYSTEM_LABELS))
+    for (letter, count, delay, mode), samples in rtt.items():
+        throughput = f"{mid(samples, 'handshakes_per_s', True):.0f}"
+        wall = [f"{mid(samples, field, True) / 1000:.3f}" for field in ("p50_us", "p99_us")]
+        cpu = [f"{mid(samples, field, True):.1f}" for field in ("cpu_us_per_handshake", "process_cpu_us_per_handshake")]
+        link = f"{mid(samples, 'injected_link_p50_us') / 1000:.3f}"
+        negotiation = f"{mid(samples, 'server_negotiation_p50_us') / 1000:.3f}"
+        share = rf"{mid(samples, 'server_negotiation_share_p50_pct'):.1f}\%"
+        rtt_share = rf"{mid(samples, 'server_negotiation_rtt_p50_pct'):.1f}\%" if delay else "--"
+        rtt_rows.append([letter, count, delay, rtt_labels[mode].replace("_", r"\_"), throughput,
+                         *wall, link, negotiation, share, rtt_share, *cpu])
+    return "\n\n".join((
+        "% Open-loop goodput and p99 are medians at each route's highest rate passing all seven trials.",
+        booktabs(["Group", "Traffic", "SLA (ms)", "Route", "Offered/s", "Goodput/s", "p99 (ms)"], open_rows),
+        "% Paired median ratios [95\\% percentile CI]. Largest common offered rate with all trials passing for both routes.\n"
+        "% Reported ratios are candidate/raw for goodput and raw/candidate for p99. A dash means no common passing rate.",
+        booktabs(["Group", "Traffic", "SLA (ms)", "Versus raw cuPQC", "Offered/s", "Goodput ratio", "p99 speedup"], open_effects),
+        "% TLS and its stack ratios use five paired rounds per workload. CPU times are microseconds per handshake.",
+        booktabs(["Group", "Concurrency", "Route", "TLS/s", "p50 (ms)", "p99 (ms)", "Worker CPU", "Process CPU"], tls_rows),
+        booktabs(["Group", "Concurrency", "Versus raw cuPQC", "Throughput ratio", "p99 speedup"], tls_effects),
+        "% Co-location medians and paired cuda_v2 versus cuPQC speedups use seven interleaved rounds.",
+        booktabs(["Group", "Batch/stream", "Streams", "Backend", "Req/s", r"p50 ($\mu$s)",
+                  r"p95 ($\mu$s)", r"p99 ($\mu$s)"], coloc_rows),
+        booktabs(["Group", "Batch/stream", "Streams", "Throughput ratio", "p99 speedup"], coloc_effects),
+        "% RTT metrics use five rounds. Server negotiation spans ClientHello processing through ServerHello output.\n"
+        "% It excludes artificial link time. Negot./wall is the median of per-handshake interval/time ratios.\n"
+        "% Negot./RTT divides the server p50 interval by the configured RTT.",
+        booktabs(["Group", "Concurrency", "RTT (ms)", "Route", "TLS/s", "p50 (ms)", "p99 (ms)",
+                  "Link (ms)", "Negot. (ms)", "Negot./wall", "Negot./RTT", "Worker CPU", "Process CPU"], rtt_rows),
     ))
-    save(figure, out / "fig5_cupqc_comparison", tex, title, tag)
+
+
+def figure_system_stack(out, tag, arrivals, tls, colocation, rtt, affinity, registers):
+    title = "HyKEM system stack, GPU co-location and simulated RTT"
+    figure = plt.figure(figsize=(15.1, 12.2), layout="constrained")
+    grid = figure.add_gridspec(5, 2, height_ratios=(1, 1, 1, 1, 0.18))
+    figure.suptitle(title, fontsize=15)
+
+    open_axes = (figure.add_subplot(grid[0, 0]), figure.add_subplot(grid[1, 0]))
+    workloads = [(letter, scenario) for letter in SYSTEM_GROUPS for scenario in SYSTEM_SCENARIOS]
+    open_routes = [[highest_sustainable(arrivals[letter, scenario, 5000, policy])
+                    for letter, scenario in workloads] for policy in SYSTEM_POLICIES]
+    stack_bars(open_axes, [f"{letter} · {scenario}" for letter, scenario in workloads], open_routes, (1000, 1000),
+               ("Goodput (k req/s)", "p99 latency (ms)"))
+    open_axes[0].set_title("Open-loop capacity · 5 ms SLA")
+    open_axes[1].axhline(5, color="#596169", linestyle=":", linewidth=1)
+    open_axes[1].set_ylim(0, 5.25)
+
+    tls_axes = (figure.add_subplot(grid[2, 0]), figure.add_subplot(grid[3, 0]))
+    workloads = [(letter, count) for letter in SYSTEM_GROUPS for count in SYSTEM_CONCURRENCIES]
+    tls_routes = [[tuple(mid(tls[letter, count, 0, mode], field, True)
+                         for field in ("handshakes_per_s", "p99_us")) for letter, count in workloads]
+                  for mode in SYSTEM_TLS]
+    stack_bars(tls_axes, [f"{letter} · {count}" for letter, count in workloads], tls_routes, (1000, 1000),
+               ("Throughput (k TLS/s)", "p99 latency (ms)"))
+    tls_axes[0].set_title("Complete TLS 1.3 · system-stack comparison")
+    tls_axes[-1].set_xlabel("Group · concurrent handshakes")
+
+    coloc_grid = grid[:2, 1].subgridspec(2, 2)
+    rank768 = "A" if any(key[0] == "A" for key in colocation) else "B"
+    rng = np.random.default_rng(2026)
+    coloc_intervals = {
+        (letter, batch, streams): paired_intervals(colocation[letter, batch, streams, "cupqc_async"],
+                                                  rows, "requests_per_s", rng)
+        for (letter, batch, streams, impl), rows in colocation.items() if impl == "cuda_v2"
+    }
+    coloc_axes = {}
+    for column, letter in enumerate((rank768, "C")):
+        for row, label in enumerate(("Paired throughput ratio (×)", "Paired p99 speedup (×)")):
+            ax = figure.add_subplot(coloc_grid[row, column], sharey=coloc_axes.get(row))
+            axes_style(ax)
+            ax.axhline(1, color="#596169", linestyle=":", linewidth=1)
+            for batch, style, marker, color in zip(COLOCATION_BATCHES, ("-", "--"), ("o", "s"), ("#253849", "#6B5E83")):
+                estimates = np.array([coloc_intervals[letter, batch, streams][row] for streams in STREAM_COUNTS])
+                value, lower, upper = estimates.T
+                ax.plot(STREAM_COUNTS, value, color=color, marker=marker, linestyle=style, markersize=4, linewidth=1.5)
+                ax.fill_between(STREAM_COUNTS, lower, upper, color=color, alpha=0.15, linewidth=0)
+            ax.set_xscale("log", base=2)
+            ax.set_xticks(STREAM_COUNTS, STREAM_COUNTS if row else [])
+            if row == 0:
+                title_line = f"GPU co-location · Group {letter}"
+                peaks = [registers.get((letter, impl)) for impl in CUPQC_IMPLS]
+                if all(peaks):
+                    title_line += f"\n{peaks[0]} / {peaks[1]} peak registers/thread"
+                ax.set_title(title_line, fontsize=10)
+            else:
+                ax.set_xlabel("Concurrent CUDA streams")
+            if column == 0:
+                coloc_axes[row] = ax
+                ax.set_ylabel(label)
+            else:
+                ax.tick_params(labelleft=False)
+
+    rtt_grid = grid[2:4, 1].subgridspec(2, 2)
+    colors = dict(zip(SYSTEM_TLS, SYSTEM_COLORS))
+    rtt_axes = {}
+    for column, letter in enumerate(SYSTEM_GROUPS):
+        for row, (field, scale, label) in enumerate((("handshakes_per_s", 1000, "Throughput (k TLS/s)"),
+                                                     ("server_negotiation_share_p50_pct", 1, "Server negotiation / wall (%)"))):
+            ax = figure.add_subplot(rtt_grid[row, column], sharey=rtt_axes.get(row))
+            axes_style(ax)
+            for mode, marker in zip(CUPQC_TLS, ("^", "o", "s")):
+                values = [mid(rtt[letter, 128, delay, mode], field) / scale for delay in RTTS]
+                ax.plot(np.arange(len(RTTS)), values, color=colors[mode], marker=marker, markersize=4.5, linewidth=1.5)
+            ax.set_xticks(np.arange(len(RTTS)), RTTS if row else [])
+            if column == 0:
+                rtt_axes[row] = ax
+                ax.set_ylabel(label)
+            else:
+                ax.tick_params(labelleft=False)
+            if row == 0:
+                ax.set_title(f"Simulated RTT · Group {letter}, C=128")
+            else:
+                ax.set_xlabel("Configured link RTT (ms)")
+                ax.yaxis.set_major_formatter(PercentFormatter(xmax=100, decimals=1))
+
+    handles, _ = open_axes[0].get_legend_handles_labels()
+    legend_panel(figure.add_subplot(grid[-1, :]), handles, len(SYSTEM_LABELS))
+    figure.supxlabel(f"{tag} · CPU affinity {affinity}. Open loop uses each route's highest offered rate passing all seven trials. "
+                     "× means no qualifying rate.\nCo-location shows paired cuda_v2 speedup vs cuPQC and 95% intervals "
+                     "(solid B=16, dashed B=32). Registers are in cuda_v2 / cuPQC order. "
+                     "Server negotiation excludes injected link time.", fontsize=9)
+    tex = system_tables(arrivals, tls, colocation, coloc_intervals, rtt)
+    save(figure, out / "fig6_system_stack_and_rtt", tex, title, tag)
 
 
 def main():
@@ -683,8 +1061,11 @@ def main():
     parser.add_argument("--arch", choices=("sm_89", "sm_120"), required=True)
     parser.add_argument("--out-dir", type=Path)
     parser.add_argument("--revision", help="exact revision prefix, e.g. v6 (defaults to latest complete results)")
-    parser.add_argument("--cupqc-only", action="store_true",
-                        help="render Fig 5 from the four paired cuPQC CSVs without requiring Figs 1–4 inputs")
+    partial = parser.add_mutually_exclusive_group()
+    partial.add_argument("--cupqc-only", action="store_true",
+                         help="render Fig 5 from the four paired cuPQC CSVs without requiring Figs 1–4 inputs")
+    partial.add_argument("--v8-only", action="store_true",
+                         help="render Figs 5–6 from the paired cuPQC and V8 system-stack CSVs")
     parser.add_argument("--full-offload-csv", type=Path, help="independent full-offload run with its paired CPU rows")
     parser.add_argument("--batches", type=int, choices=BUCKETS, nargs="+", default=(16, 64, 128),
                         help="representative batches for the host stages in Fig 1")
@@ -695,12 +1076,13 @@ def main():
         parser.error("--revision requires v followed by a number")
     if len(set(args.batches)) != len(args.batches):
         parser.error("--batches must be distinct")
-    if args.cupqc_only and args.full_offload_csv:
+    partial_figures = args.cupqc_only or args.v8_only
+    if partial_figures and args.full_offload_csv:
         parser.error("--full-offload-csv applies to Fig 2")
 
-    if args.cupqc_only:
+    if partial_figures:
         tag = (f"{args.revision}_{args.arch.replace('_', '')}" if args.revision
-               else latest_cupqc_tag(args.results_dir, args.arch))
+               else latest_cupqc_tag(args.results_dir, args.arch, require_system=args.v8_only))
     else:
         tag, inputs = input_files(args.results_dir, args.arch, args.revision)
         closed, affinity = closed_data(inputs["closed"])
@@ -715,25 +1097,41 @@ def main():
             full, full_affinity = closed_data(args.full_offload_csv, main_run=False)
             if len(affinity.split(",")) != len(full_affinity.split(",")):
                 raise ValueError("full-offload CPU core budget differs from the main run")
-    paired_inputs = cupqc_inputs(args.results_dir, tag, required=args.cupqc_only)
+    paired_inputs = cupqc_inputs(args.results_dir, tag, required=partial_figures)
+    v8_inputs = None if args.cupqc_only else system_inputs(args.results_dir, tag, required=args.v8_only)
+    if v8_inputs and not paired_inputs:
+        raise ValueError(f"{tag} V8 figures require the paired cuPQC comparison")
+    colocation = None
     if paired_inputs:
-        paired_events, paired_affinity = cupqc_events(paired_inputs["events"])
+        paired_events, paired_affinity, paired_registers, event_effects = cupqc_events(paired_inputs["events"])
         paired_closed = cupqc_closed(paired_inputs["closed"], paired_affinity)
         paired_arrivals = cupqc_open(paired_inputs["open"], args.arch, paired_affinity)
         paired_tls = cupqc_tls(paired_inputs["tls"], paired_affinity)
+        coloc_path = args.results_dir / f"{tag}_{SYSTEM_FILES['colocation']}"
+        if coloc_path.is_file():
+            colocation = colocation_data(coloc_path, paired_affinity)
+    if v8_inputs:
+        stack_open = open_comparison(v8_inputs["open"], args.arch, paired_affinity, SYSTEM_GROUPS,
+                                     SYSTEM_SCENARIOS, SYSTEM_POLICIES, 7)
+        stack_tls = system_tls_data(v8_inputs["tls"], paired_affinity)
+        stack_rtt = system_tls_data(v8_inputs["rtt"], paired_affinity, rtt=True)
 
     out = args.out_dir or args.results_dir / ("figures_" + args.arch.replace("_", ""))
     out.mkdir(parents=True, exist_ok=True)
     matplotlib.rcParams.update({"font.size": 9, "axes.spines.right": False, "axes.spines.top": False,
                                 "pdf.fonttype": 42, "axes.titleweight": "bold", "legend.fontsize": 8.5})
-    if not args.cupqc_only:
+    if not partial_figures:
         figure_stages(out, tag, closed, events, tuple(sorted(args.batches)), args.diagnostic_batch)
         figure_speedup(out, tag, closed, full)
         figure_open(out, tag, arrivals)
         figure_tls(out, tag, tls)
     if paired_inputs:
-        figure_cupqc(out, tag, paired_events, paired_closed, paired_arrivals, paired_tls, paired_affinity)
-    count = "Fig 5" if args.cupqc_only else ("Figs 1–5" if paired_inputs else "Figs 1–4")
+        figure_cupqc(out, tag, paired_events, paired_closed, paired_arrivals, paired_tls, paired_affinity,
+                     colocation, event_effects)
+    if v8_inputs:
+        figure_system_stack(out, tag, stack_open, stack_tls, colocation, stack_rtt, paired_affinity, paired_registers)
+    last = 6 if v8_inputs else 5 if paired_inputs else 4
+    count = "Fig 5" if args.cupqc_only else f"Figs {'5' if args.v8_only else '1'}–{last}"
     print(f"{tag} → {out} ({count}, PDF, PNG, and LaTeX)")
 
 

@@ -114,3 +114,22 @@ Base `3f072e2` plus V3 working tree. Source and configuration SHA-256 `6cf1cdb69
 - A/B 的 ML-KEM-768 在 B=1–64 的所有测试桶中，自研核的孤立 Event 中位数低约 6%–11%。B=16 时，A 是 51.20 / 57.34 µs，B 是 51.89 / 58.13 µs，均按自研 / cuPQC 排列。小批 GPU 核的收益有明确边界。Group B 单请求的混合协商 p50 分别为自研 87.6 µs、cuPQC 90.7 µs、纯 CPU 43.3 µs。[Event](v7_sm89_cupqc_events.csv) · [闭合批量](v7_sm89_cupqc_overlap.csv)
 - Group A 在 Steady / 5 ms 中，自研组合的最高三轮达标发压为 88k/s，cuPQC 组合为 72k/s。同为 88k/s 发压时，两者分别达标 3/3 和 2/3。Burst / 5 ms 同为 72k/s 时，自研组合达标 3/3、p99 3.64 ms，cuPQC 组合达标 1/3、p99 3.77 ms。这是后端搭配各自校准代价表的整体表现，不能单独归因于核耗时。[开放到达](v7_sm89_cupqc_open_loop.csv)
 - 自研峰值 40 寄存器/线程，cuPQC 为 96，自研各组的峰值 shared memory 也更低。实际 GPU 并发吞吐收益仍待实测。B=128 时，cuPQC 三组的孤立核更快，每请求全局工作区少约 28%–32%。保留 CPU 小批回退、自研 ML-KEM-768 中小批路径及 cuPQC 对照。大批量 ML-KEM-1024 已决定卸载到 GPU 时，当前核耗时和工作区数据支持优先评估 cuPQC。[资源与分场景报告](v7_sm89_report.md)
+
+## 2026-12-06 · HyKEM V8 工作区与系统栈消融
+
+基线 `c1d72cd`。RTX 4070 Ti SUPER / `sm_89`，CUDA 12.8.1，cuPQC-PK 0.6.0，四核 `0,2,4,6`。保持 V7 传输 ABI、FIPS 203 校验、新鲜 32 B 随机输入与清零。工作区、多流和开放到达采用七轮交错配对，TLS 采用五轮交错配对。[V8 报告](v8_sm89_report.md)
+
+| 对照 | 证据 | 决策 |
+|---|---|---|
+| V7 SoA → 紧凑 SoA | 把 seed 复用到第零个 PRF 输出区，保留 4-bit CBD 输入并按需解码公钥。工作区 9,760→5,504 B、14,880→9,344 B。B=128 的配对核时间加速中位数 A/B/C 为 0.997×、1.002×、1.006×。紧凑生产路径峰值 40 REG，STACK/LOCAL 均 0。16 个 V7 对照变体与原归档的同 Toolkit SASS 逐字节一致。 [Event CSV](v8_sm89_cupqc_events.csv) · [SASS 审计](v8_sm89_constant_time_audit.md) | 保留工作区压缩和 V7 对照路径。收益主要来自分配量减少 |
+| 40 REG → 96 REG 供应商路径，多流实测 | B=32、S=8，自研/cuPQC 的同轮吞吐比 A 0.764×、B 0.753×、C 0.967×，A/C 区间包含 1。B 为 0.753×，95% CI 0.729–0.926，p99 加速 0.763×，95% CI 0.672–0.886。边际中位数和同轮比值在部分配置方向相反。 [多流 CSV](v8_sm89_gpu_colocation.csv) | 保留共存基准。本次四阶段 Eager 端到端测量未证实更低 REG 能转化成并发优势 |
+| 裸 cuPQC → HyKEM + 同一 cuPQC / 自研 CUDA | Steady / 5 ms，A 的最高七轮达标发压 12→56/56 k/s，B 10.45→36.5/46.9 k/s。固定裸路径达标发压时，A 的同轮 p99 加速 3.058×/3.171×，B 2.541×/3.414×。裸路径 GPU 份额为 100%，HyKEM 根据负载回退 CPU。 [系统开放到达](v8_sm89_system_open_loop.csv) | 保留同库受控基线并报告固定发压与可持续发压，纯 CPU 参照单列 |
+| 128 并发完整 TLS | B 相对裸 cuPQC，HyKEM+cuPQC 同轮吞吐加速 1.260×（1.130–1.382），p99 加速 1.426×（1.116–1.783）。HyKEM+cuda_v2 对应 1.241× 和 1.371×。A 的同库吞吐加速为 1.063×（1.007–1.189）。 [系统 TLS](v8_sm89_system_tls.csv) | 系统收益可跨后端观察；端到端幅度随组与负载变化 |
+| 模拟 RTT | 1 和 10 ms RTT 下三个握手飞行分别累计 1.5 和 15 ms 配置延迟。RTT=10 ms 时，A/B 两 HyKEM 路径服务器协商分别占端到端中位份额 3.56%–4.33%、3.85%–4.23%。 [RTT TLS](v8_sm89_tls_rtt.csv) | 保留独立连接定时投递与名义 RTT、实测 wall 的两个分母 |
+| 正确性、移植与论文产物 | CTest 13/13，调度器/TLS 压力重跑 20/20，dudect 每面板 200,000 样本，Welch t 绝对峰值 2.938。CUDA `89;120` 双目标编译及 `sm_120` 静态门禁通过。NCU 因计数器权限回退 Event。 [CTest](v8_sm89_ctest.log) · [dudect](v8_dudect_sm89.json) · [sm_120 审计](v8_sm120_compile_audit.md) · [Fig 5](figures_sm89/fig5_cupqc_comparison.pdf) · [Fig 6](figures_sm89/fig6_system_stack_and_rtt.pdf) | 保留一键套件，RTX 5090 实机待测 |
+
+### V8 收益的归因与适用边界
+
+- 系统栈收益使用同库对照。Group B 在 128 并发 TLS 中，裸 cuPQC 到 HyKEM+cuPQC 的成功吞吐从 7,307 升至 9,514 握手/s，p99 从 19.08 降至 12.87 ms。五轮配对吞吐加速为 1.260×（95% CI 1.130–1.382）。两路径的 GPU 卸载份额分别为 100% 和 23.8%，实测收益涵盖 CPU 回退、组批、Graph 和流水的组合。[TLS 对照](v8_sm89_system_tls.csv)
+- 相对纯 CPU，当前明确的收益区间之一是 Group A 的 Burst / 2 ms。HyKEM+cuPQC 的最高七轮达标发压由 24k/s 提升至 40k/s，成功吞吐由 23.53k/s 提升至 40.19k/s，p99 为 1.52 ms。相同组的 Steady / 5 ms 由纯 CPU 达到更高的 88k/s 档位，两条 HyKEM 路径达到 56k/s。[开放到达](v8_sm89_system_open_loop.csv)
+- 自研内核的独立收益是每请求全局工作区比 cuPQC 少 17.3%（ML-KEM-768）和 13.1%（ML-KEM-1024），并在 Group A/B 的 B=1–64 保持更短的孤立核区间。B=128 的三组孤立核由 cuPQC 领先，八流 Eager 对照中自研的同轮聚合吞吐比也均低于 1。论文将同库系统栈收益、内核资源收益和多流实测分别报告。[CUDA Event](v8_sm89_cupqc_events.csv) · [多流 CSV](v8_sm89_gpu_colocation.csv)

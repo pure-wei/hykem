@@ -52,6 +52,11 @@ struct TlsHandshakeSample {
     double cert_verify_us;
     // Outgoing ClientHello to outgoing ServerHello, including server KEX and any ASYNC wait.
     double negotiation_us;
+    // Server receipt of ClientHello to outgoing ServerHello. Excludes the
+    // incoming link delay and includes server KEX, batching, and ASYNC wait.
+    double server_negotiation_us;
+    // Sum of nominal one-way delays for this connection's handshake flights.
+    double injected_link_us;
 };
 
 struct TlsConcurrentStats {
@@ -76,18 +81,20 @@ public:
     // Optional RFC 10024 server provider. submit() must eventually call its
     // completion once; progress() drives the scheduler on this thread.
     // max_in_flight admits connections in bounded windows. Zero uses one window.
+    // Each handshake flight reaches its peer after half the configured RTT.
     TlsConcurrentStats handshake_concurrent(std::size_t connections, std::chrono::microseconds timeout,
                                             std::chrono::microseconds poll_interval,
                                             TlsKemSubmit submit = {}, std::function<bool()> progress = {},
                                             std::size_t max_in_flight = 0, bool sample_phases = false,
-                                            const TlsAsyncDrive& drive = {}) const;
+                                            const TlsAsyncDrive& drive = {}, std::chrono::microseconds rtt = {}) const;
 
     // The workers share the scheduler, while a paused OpenSSL job stays on
     // its owning worker. Async parallel callers supply cooperative progress.
     TlsConcurrentStats handshake_parallel(CpuWorkers& workers, std::size_t connections,
                                           std::size_t max_in_flight, std::chrono::microseconds timeout,
                                           bool sample_phases, const TlsKemSubmit& submit = {},
-                                          const std::function<bool()>& progress = {}, const TlsAsyncDrive& drive = {}) const;
+                                          const std::function<bool()>& progress = {}, const TlsAsyncDrive& drive = {},
+                                          std::chrono::microseconds rtt = {}) const;
 
 private:
     using Context = std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)>;

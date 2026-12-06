@@ -97,7 +97,7 @@ GpuImplementation parse_backend(const std::string& name) {
                                       GpuImplementation::cuda_v2_transport, GpuImplementation::cuda_v2_validate,
                                       GpuImplementation::cuda_v2_hash, GpuImplementation::cuda_v2_sampling, GpuImplementation::cuda_v2_ntt,
                                       GpuImplementation::cuda_v2_soa, GpuImplementation::cuda_v2_aosoa,
-                                      GpuImplementation::cuda_v2}) {
+                                      GpuImplementation::cuda_v2, GpuImplementation::cuda_v2_legacy}) {
         if (name == gpu_implementation_name(implementation)) return implementation;
     }
     throw std::invalid_argument("unknown GPU backend: " + name);
@@ -113,6 +113,7 @@ struct Options {
     GpuImplementation implementation = GpuImplementation::cuda_baseline;
     std::optional<GpuImplementation> compare;
     bool diagnose = false, profile = false, verify = false, graph_only = false, compare_events = false;
+    bool workspace_comparison = false;
 };
 
 Options options(int argc, char** argv) {
@@ -126,6 +127,10 @@ Options options(int argc, char** argv) {
         else if (flag == "--verify") result.verify = true;
         else if (flag == "--graph-only") result.graph_only = true;
         else if (flag == "--compare-events") result.compare_events = true;
+        else if (flag == "--workspace-comparison") {
+            result.compare_events = true;
+            result.workspace_comparison = true;
+        }
         else {
             if (++i == argc) throw std::invalid_argument("missing value for " + flag);
             const std::string value = argv[i];
@@ -151,7 +156,9 @@ Options options(int argc, char** argv) {
         (result.diagnose && (result.verify || result.implementation == GpuImplementation::cupqc_async)) ||
         (result.compare && (*result.compare == result.implementation || result.profile || result.diagnose || result.verify)) ||
         (result.graph_only && (result.profile || result.diagnose || result.verify || result.compare_events)) ||
-        (result.compare_events && !result.compare)) {
+        (result.compare_events && !result.compare) ||
+        (result.workspace_comparison && (result.implementation != GpuImplementation::cuda_v2 ||
+                                          result.compare != GpuImplementation::cupqc_async))) {
         throw std::invalid_argument("incompatible profiling or comparison options");
     }
     if (!result.profile && !result.diagnose && !result.compare_events) {
@@ -464,11 +471,17 @@ Bytes make_encapsulation_keys(Group group, unsigned batch) {
 void compare_events(const Options& opts, const Config& config, std::ostream& out) {
     GpuBackend base(opts.implementation, config.buckets, false, opts.group);
     GpuBackend candidate(*opts.compare, config.buckets, false, opts.group);
-    const std::array<std::pair<GpuImplementation, GpuBackend*>, 2> routes{{
-        {opts.implementation, &base}, {*opts.compare, &candidate}
-    }};
+    std::vector<std::pair<GpuImplementation, GpuBackend*>> routes{{opts.implementation, &base}, {*opts.compare, &candidate}};
+    std::optional<GpuBackend> legacy;
+    if (opts.workspace_comparison) {
+        const auto impl = GpuImplementation::cuda_v2_legacy;
+        legacy.emplace(impl, config.buckets, false, opts.group);
+        routes.emplace_back(impl, &*legacy);
+    }
     out << "group,implementation,batch,replay,order,h2d_us,kernel_us,d2h_us,wall_to_wipe_us,"
-           "cleanse_us,device_clean_us,workspace_bytes_per_request,cpu_affinity\n";
+           "cleanse_us,device_clean_us,workspace_bytes_per_request,cpu_affinity";
+    if (opts.workspace_comparison) out << ",round";
+    out << '\n';
     std::uint64_t id = 0;
     for (const auto batch : config.buckets) {
         if (opts.batch && batch != *opts.batch) continue;
@@ -481,15 +494,20 @@ void compare_events(const Options& opts, const Config& config, std::ostream& out
             OPENSSL_cleanse(ss.data(), ss.size());
             return std::make_pair(times, gpu.device_cleanup_us(token));
         };
-        for (unsigned sample = 0; sample < config.warmup + config.diagnostic_batches; ++sample) {
-            for (unsigned order = 0; order < routes.size(); ++order) {
-                const auto [implementation, gpu] = routes[(order + sample) % routes.size()];
-                const auto [t, device_clean] = replay(*gpu);
-                if (sample < config.warmup) continue;
-                out << spec(opts.group).name << ',' << gpu_implementation_name(implementation) << ',' << batch
-                    << ',' << sample - config.warmup + 1 << ',' << order + 1 << ',' << t.h2d_us << ','
-                    << t.launch_us << ',' << t.d2h_us << ',' << t.wall_us << ',' << t.cleanse_us << ','
-                    << device_clean << ',' << gpu->workspace_bytes_per_request() << ",\"" << config.cpus << "\"\n";
+        const auto rounds = opts.workspace_comparison ? config.rounds : 1;
+        for (unsigned round = 0; round < rounds; ++round) {
+            for (unsigned sample = 0; sample < config.warmup + config.diagnostic_batches; ++sample) {
+                for (unsigned order = 0; order < routes.size(); ++order) {
+                    const auto [implementation, gpu] = routes[(order + sample + round) % routes.size()];
+                    const auto [t, device_clean] = replay(*gpu);
+                    if (sample < config.warmup) continue;
+                    out << spec(opts.group).name << ',' << gpu_implementation_name(implementation) << ',' << batch
+                        << ',' << sample - config.warmup + 1 << ',' << order + 1 << ',' << t.h2d_us << ','
+                        << t.launch_us << ',' << t.d2h_us << ',' << t.wall_us << ',' << t.cleanse_us << ','
+                        << device_clean << ',' << gpu->workspace_bytes_per_request() << ",\"" << config.cpus << '"';
+                    if (opts.workspace_comparison) out << ',' << round + 1;
+                    out << '\n';
+                }
             }
         }
     }
@@ -544,6 +562,7 @@ int main(int argc, char** argv) {
             std::cout << "Options: --config FILE --output CSV --batch N --backend cuda_baseline|cuda_v2|cupqc_async "
                          "--compare BACKEND --verify --diagnose --profile --phase-events --workers-config FILE\n"
                          "         --graph-only (closed CPU/Graph routes) --compare-events (isolated GPU Graph pair)\n"
+                         "         --workspace-comparison (isolated cuda_v2 / V7 layout / cuPQC across seven rounds)\n"
                          "         --group X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024\n";
             return 0;
         }

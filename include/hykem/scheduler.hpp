@@ -15,7 +15,7 @@ using SchedulerClock = std::chrono::steady_clock;
 using SchedulerTime = SchedulerClock::time_point;
 using RequestId = std::uint64_t;
 
-enum class SchedulingPolicy { cpu_avx2_mt, fixed_batch_gpu, sla_hybrid };
+enum class SchedulingPolicy { cpu_avx2_mt, fixed_batch_gpu, sla_hybrid, raw_cupqc_fixed };
 enum class CompletionStatus { success, timed_out, cancelled, overloaded, failed };
 
 struct BatchCost {
@@ -70,6 +70,7 @@ struct SchedulerStats {
 // In cooperative mode those workers may submit and poll concurrently;
 // each callback runs on the worker that retires its request. Drain and
 // destruction require quiescent callers. The pool and GPU must outlive it.
+// raw_cupqc_fixed takes an eager-only cuPQC backend and max_in_flight = 1.
 class HybridScheduler {
 public:
     using Callback = std::function<void(ScheduledResult)>;

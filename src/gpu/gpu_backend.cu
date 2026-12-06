@@ -54,10 +54,11 @@ GpuBackend::GpuBackend(std::size_t bytes_per_slot, HostMemory memory) : memory_(
 }
 
 void GpuBackend::allocate_slots(std::size_t bytes_per_slot, bool blocking_wait) {
-    if (bytes_per_slot == 0 || bytes_per_slot > std::numeric_limits<std::size_t>::max() / slots_.size()) {
+    if (bytes_per_slot == 0 || bytes_per_slot > std::numeric_limits<std::size_t>::max() / slot_count_) {
         throw std::invalid_argument("invalid CUDA slot capacity");
     }
-    for (auto& slot : slots_) {
+    for (std::size_t i = 0; i < slot_count_; ++i) {
+        auto& slot = slots_[i];
         slot.capacity = bytes_per_slot;
         require_cuda(cudaStreamCreateWithFlags(&slot.stream, cudaStreamNonBlocking), "create stream");
         require_cuda(cudaEventCreate(&slot.transfer_start), "create transfer event");
@@ -112,11 +113,12 @@ void GpuBackend::release() noexcept {
 }
 
 SlotBuffer& GpuBackend::acquire(std::uint64_t id) {
-    auto free = std::find_if(slots_.begin(), slots_.end(), [](const auto& slot) { return !slot.busy; });
-    if (free == slots_.end()) throw std::logic_error("both CUDA slots are in flight");
+    const auto end = slots_.begin() + slot_count_;
+    auto free = std::find_if(slots_.begin(), end, [](const auto& slot) { return !slot.busy; });
+    if (free == end) throw std::logic_error("all CUDA slots are in flight");
     // Prefer an immediately reusable slot when a former request is still wiping.
     if (free->clean_pending && cudaEventQuery(free->clean_event) == cudaErrorNotReady) {
-        for (auto next = free + 1; next != slots_.end(); ++next) {
+        for (auto next = free + 1; next != end; ++next) {
             if (!next->busy && (!next->clean_pending || cudaEventQuery(next->clean_event) == cudaSuccess)) {
                 free = next;
                 break;
@@ -139,7 +141,7 @@ SlotBuffer& GpuBackend::pending(GpuRequest request) {
 }
 
 const SlotBuffer& GpuBackend::pending(GpuRequest request) const {
-    if (request.slot >= slots_.size()) throw std::invalid_argument("invalid CUDA request slot");
+    if (request.slot >= slot_count_) throw std::invalid_argument("invalid CUDA request slot");
     auto& slot = slots_[request.slot];
     if (!slot.busy || request.request_id != slot.batch_id || request.generation != slot.generation_id) {
         throw std::invalid_argument("stale CUDA request token");
@@ -232,11 +234,11 @@ bool GpuBackend::slot_is_clean(GpuRequest completed) const {
 }
 
 std::size_t GpuBackend::device_bytes() const {
-    return slots_.size() * (slots_.front().capacity + slots_.front().workspace_bytes);
+    return slot_count_ * (slots_.front().capacity + slots_.front().workspace_bytes);
 }
 
 std::size_t GpuBackend::pinned_bytes() const {
-    return memory_ == HostMemory::pinned ? slots_.size() * slots_.front().capacity : 0;
+    return memory_ == HostMemory::pinned ? slot_count_ * slots_.front().capacity : 0;
 }
 
 }  // namespace hykem

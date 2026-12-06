@@ -91,6 +91,59 @@ void check_pipeline(CpuWorkers& workers, GpuBackend& gpu) {
     }
 }
 
+void check_raw_cupqc(CpuWorkers& workers, Group group) {
+    GpuBackend gpu(GpuImplementation::cupqc_async, model().buckets(), false, group, true);
+    auto cfg = options(SchedulingPolicy::raw_cupqc_fixed);
+    cfg.max_in_flight = 1;
+    cfg.fixed_batch = 2;
+    cfg.max_wait_us = 10'000;
+    HybridScheduler scheduler(workers, &gpu, model(), cfg);
+    std::vector<ClientState> clients;
+    for (unsigned i = 0; i < 3; ++i) clients.push_back(generate_client(group, Backend::openssl));
+    unsigned completed = 0;
+    const auto submit = [&](unsigned i, SchedulerTime planned) {
+        scheduler.submit(group, clients[i].share, planned, [&, i](ScheduledResult result) {
+            require(result.status == CompletionStatus::success && result.token && result.result &&
+                    gpu.slot_is_clean(*result.token), "raw cuPQC published before a clean GPU completion");
+            const auto peer = finish(group, Backend::openssl, std::move(clients[i]), result.result->share);
+            require(peer.shared_secret == result.result->shared_secret && peer.derived_key == result.result->derived_key,
+                    "raw cuPQC client/server mismatch");
+            ++completed;
+        });
+    };
+    const auto first_arrival = Clock::now();
+    submit(0, first_arrival);
+    require(scheduler.next_wake() == first_arrival + std::chrono::microseconds(cfg.max_wait_us),
+            "raw cuPQC did not wake at the fixed batch deadline");
+    scheduler.poll();
+    require(scheduler.stats().gpu_requests == 0 && scheduler.queued() == 1, "raw cuPQC skipped its fixed wait");
+    submit(1, Clock::now());
+    submit(2, Clock::now());
+    scheduler.poll();
+    require(scheduler.stats().gpu_requests == 2 && scheduler.queued() == 1, "raw cuPQC did not reserve one flight");
+    scheduler.drain();
+    const auto stats = scheduler.stats();
+    require(completed == 3 && stats.gpu_batches == 2 && stats.gpu_tail_batches == 1 && stats.peak_in_flight == 1 &&
+            stats.cpu_requests == 0, "raw cuPQC lost a fixed tail batch or dispatched a CPU fallback");
+
+    auto malformed = generate_client(group, Backend::openssl).share;
+    const auto& specification = spec(group);
+    const auto offset = specification.kem_first ? 0 : specification.ecdhe_share_bytes;
+    malformed[offset] = 0xff;
+    malformed[offset + 1] |= 0xf;
+    unsigned rejected = 0;
+    const auto expect_failed = [&](ScheduledResult result) {
+        require(result.status == CompletionStatus::failed && !result.token && !result.result,
+                "raw cuPQC dispatched a malformed share or used CPU fallback");
+        ++rejected;
+    };
+    scheduler.submit(group, Bytes{0}, Clock::now(), expect_failed);
+    scheduler.submit(group, std::move(malformed), Clock::now(), expect_failed);
+    scheduler.drain();
+    require(rejected == 2 && scheduler.stats().gpu_requests == 3 && scheduler.stats().cpu_requests == 0,
+            "raw cuPQC did not preserve the validation boundary");
+}
+
 void check_group_batches(CpuWorkers& workers, GpuBackend& gpu) {
     const auto group = gpu.group();
     for (unsigned size : {1u, 4u, 8u, 16u, 32u, 64u, 128u, 3u, 17u, 65u}) {
@@ -314,6 +367,10 @@ int main(int argc, char** argv) {
         cpus.resize(std::min<std::size_t>(4, cpus.size()));
         CpuWorkers workers(cpus);
         check_workers(workers);
+        if (GpuBackend::cupqc_available()) {
+            check_raw_cupqc(workers, Group::x25519_mlkem768);
+            check_raw_cupqc(workers, Group::p256_mlkem768);
+        }
         for (const auto group : {Group::x25519_mlkem768, Group::p256_mlkem768, Group::p384_mlkem1024}) {
             GpuBackend gpu(GpuImplementation::cuda_v2, model().buckets(), false, group);
             const auto public_key = generate_client(group, Backend::liboqs);

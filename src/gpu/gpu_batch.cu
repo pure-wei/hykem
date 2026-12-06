@@ -111,7 +111,8 @@ struct GpuBackend::BatchState {
 };
 
 GpuBackend::GpuBackend(GpuImplementation implementation, const std::vector<unsigned>& buckets,
-                       bool measure_kernel_stages, Group group) : memory_(HostMemory::pinned) {
+                       bool measure_kernel_stages, Group group, bool eager_only)
+    : memory_(HostMemory::pinned), slot_count_(eager_only ? 1 : slots_.size()) {
     if (buckets.empty() || buckets.front() == 0 || buckets.back() > 65535 ||
         !std::is_sorted(buckets.begin(), buckets.end()) ||
         std::adjacent_find(buckets.begin(), buckets.end()) != buckets.end()) {
@@ -125,6 +126,7 @@ GpuBackend::GpuBackend(GpuImplementation implementation, const std::vector<unsig
     }
     const auto& parameters = spec(group);
     if (group == Group::p384_mlkem1024 && implementation != GpuImplementation::cuda_v2 &&
+        implementation != GpuImplementation::cuda_v2_legacy &&
         implementation != GpuImplementation::cupqc_async) {
         throw std::invalid_argument("ML-KEM-1024 requires cuda_v2 or cuPQC-PK");
     }
@@ -135,7 +137,7 @@ GpuBackend::GpuBackend(GpuImplementation implementation, const std::vector<unsig
     try {
         batch_ = new BatchState(implementation, buckets, group, parameters);
         allocate_slots(batch_->layout.bytes, batch_->layout.compact);
-        for (std::size_t index = 0; index < slots_.size(); ++index) {
+        for (std::size_t index = 0; index < slot_count_; ++index) {
             auto& slot = slots_[index];
             auto& state = batch_->slots[index];
             slot.workspace_bytes = workspace_bytes;
@@ -143,13 +145,14 @@ GpuBackend::GpuBackend(GpuImplementation implementation, const std::vector<unsig
                 require_cuda(cudaMalloc(&slot.workspace, slot.workspace_bytes), "allocate ML-KEM workspace");
             }
             slot.cleanse();
-            require_cuda(cudaEventCreate(&slot.kernel_start), "create in-Graph start event");
-            require_cuda(cudaEventCreate(&slot.kernel_end), "create in-Graph end event");
             if (measure_kernel_stages) {
                 for (std::size_t i = 0; i < gpu_stage_count(implementation); ++i) {
                     require_cuda(cudaEventCreate(&state.stages[i]), "create kernel event");
                 }
             }
+            if (eager_only) continue;
+            require_cuda(cudaEventCreate(&slot.kernel_start), "create in-Graph start event");
+            require_cuda(cudaEventCreate(&slot.kernel_end), "create in-Graph end event");
             const auto args = batch_->layout.bind(slot.device, slot.workspace);
             state.graphs.reserve(buckets.size());
             for (const auto bucket : buckets) {
@@ -190,6 +193,7 @@ GpuRequest GpuBackend::submit_batch_impl(std::uint64_t id, const unsigned char* 
     const auto& layout = batch_->layout;
     if (ek == nullptr || actual == 0 || actual > batch_->buckets.back() ||
         ek_bytes != actual * layout.key_bytes ||
+        (execution == GpuExecution::graph && batch_->slots.front().graphs.empty()) ||
         (execution != GpuExecution::graph && execution != GpuExecution::eager)) {
         throw std::invalid_argument("invalid ML-KEM batch input");
     }
@@ -384,6 +388,7 @@ void GpuBackend::notify_batch(GpuRequest request, cudaHostFn_t function, void* c
 void GpuBackend::drain_notifications() {
     cudaError_t error = cudaSuccess;
     for (auto& slot : slots_) {
+        if (slot.stream == nullptr) continue;
         const auto status = cudaStreamSynchronize(slot.stream);
         if (status != cudaSuccess) error = status;
     }

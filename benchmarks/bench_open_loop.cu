@@ -211,6 +211,7 @@ void run(CpuWorkers& workers, GpuBackend& gpu, const Treatment& treatment, Confi
     auto opts = cfg.scheduler;
     opts.policy = treatment.policy;
     opts.p99_sla_us = sla;
+    if (opts.policy == SchedulingPolicy::raw_cupqc_fixed) opts.max_in_flight = 1;
     if (group == Group::p256_mlkem768 && workers.size() == 2 && sla == 2000 &&
         opts.policy == SchedulingPolicy::sla_hybrid) {
         opts.gpu_reserve_us = cfg.p256_two_core_2ms_gpu_reserve_us;
@@ -321,16 +322,22 @@ int main(int argc, char** argv) {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "Options: --config FILE --model FILE [--reuse-model FILE | --cupqc-model FILE] --output CSV --trace CSV\n"
                          "         --group X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024\n"
-                         "         --core-budget 2|4|8 --scenario Steady|Burst|Load-Shift\n";
+                         "         --core-budget 2|4|8 --scenario Steady|Burst|Load-Shift\n"
+                         "         --system-stack (requires --cupqc-model and four cores, seven paired rounds)\n";
             return 0;
         }
         std::string config = HYKEM_OPEN_CONFIG, output_path, trace_path;
         std::optional<std::string> model_path, reuse_path, cupqc_path;
         std::optional<Group> selected_group;
         std::optional<unsigned> selected_scenario;
+        bool system_stack = false;
         unsigned core_budget = 4;
         for (int i=1; i<argc; ++i) {
             const std::string arg = argv[i];
+            if (arg=="--system-stack") {
+                system_stack = true;
+                continue;
+            }
             if (++i == argc) throw std::invalid_argument("missing argument for " + arg);
             if (arg=="--config") config=argv[i];
             else if (arg=="--model") model_path=argv[i];
@@ -355,6 +362,9 @@ int main(int argc, char** argv) {
         if (cupqc_path && (!model_path || reuse_path)) {
             throw std::invalid_argument("--cupqc-model requires --model and excludes --reuse-model");
         }
+        if (system_stack && (!cupqc_path || core_budget != 4)) {
+            throw std::invalid_argument("--system-stack requires --cupqc-model and four CPU cores");
+        }
         const auto group = selected_group.value_or(Group::x25519_mlkem768);
         // Preserve the historical CSV schema when using the original options.
         const bool record_group = selected_group.has_value() || reuse_path.has_value() || cupqc_path.has_value();
@@ -377,20 +387,27 @@ int main(int argc, char** argv) {
         }
         const auto cpu = SchedulingPolicy::cpu_avx2_mt;
         const auto fixed = SchedulingPolicy::fixed_batch_gpu;
+        const auto raw_fixed = SchedulingPolicy::raw_cupqc_fixed;
         const auto sla_hybrid = SchedulingPolicy::sla_hybrid;
-        const auto treatments = [&] {
+        const auto treatments = [&]() -> std::vector<Treatment> {
             const Treatment baseline{cpu, policy_name(cpu), model};
-            if (cupqc_model) return std::array{
+            if (system_stack) return {
+                baseline,
+                Treatment{raw_fixed, policy_name(raw_fixed), *cupqc_model, GpuImplementation::cupqc_async},
+                Treatment{sla_hybrid, "hykem_sla_cupqc", *cupqc_model, GpuImplementation::cupqc_async},
+                Treatment{sla_hybrid, "hykem_sla_cuda_v2", model},
+            };
+            if (cupqc_model) return {
                 baseline,
                 Treatment{sla_hybrid, "sla_hybrid_cuda_v2", model},
                 Treatment{sla_hybrid, "sla_hybrid_cupqc", *cupqc_model, GpuImplementation::cupqc_async},
             };
-            if (reuse_model) return std::array{
+            if (reuse_model) return {
                 baseline,
                 Treatment{sla_hybrid, "sla_hybrid_reuse_a", *reuse_model},
                 Treatment{sla_hybrid, "sla_hybrid_calibrated", model},
             };
-            return std::array{
+            return {
                 baseline,
                 Treatment{fixed, policy_name(fixed), model},
                 Treatment{sla_hybrid, policy_name(sla_hybrid), model},
@@ -422,8 +439,9 @@ int main(int argc, char** argv) {
         keys.reserve(cfg.key_pool);
         for (unsigned i=0; i<cfg.key_pool; ++i) keys.push_back(generate_client(group,Backend::liboqs).share);
         GpuBackend gpu(GpuImplementation::cuda_v2, buckets, false, group);
-        std::optional<GpuBackend> cupqc;
+        std::optional<GpuBackend> cupqc, raw_cupqc;
         if (cupqc_model) cupqc.emplace(GpuImplementation::cupqc_async, buckets, false, group);
+        if (system_stack) raw_cupqc.emplace(GpuImplementation::cupqc_async, buckets, false, group, true);
         CpuWorkers workers(cpus);
         std::ofstream file, trace_file;
         if (!output_path.empty()) file.open(output_path);
@@ -446,15 +464,18 @@ int main(int argc, char** argv) {
             if (cupqc_model) trace_file << ",cpu_affinity";
             trace_file << '\n';
         }
+        const auto round_count = system_stack ? 7u : cfg.rounds;
         for (unsigned scenario=0; scenario<scenario_names.size(); ++scenario) {
             if (selected_scenario && *selected_scenario != scenario) continue;
+            if (system_stack && !selected_scenario && std::string_view(scenario_names[scenario]) == "Load-Shift") continue;
             for (const auto rate : cfg.rates) {
-                for (unsigned round=1; round<=cfg.rounds; ++round) {
+                for (unsigned round=1; round<=round_count; ++round) {
                     const auto trace=arrival_trace(scenario,rate,round,cfg);
                     for (const auto sla : cfg.slas) {
                         for (unsigned i=0; i<treatments.size(); ++i) {
                             const auto& treatment = treatments[(i+round-1)%treatments.size()];
-                            auto& backend = treatment.implementation == GpuImplementation::cupqc_async ? *cupqc : gpu;
+                            auto& backend = treatment.policy == raw_fixed ? *raw_cupqc :
+                                (treatment.implementation == GpuImplementation::cupqc_async ? *cupqc : gpu);
                             run(workers,backend,treatment,cfg,keys,trace,scenario,rate,sla,round,output,
                                 trace_file.is_open() ? &trace_file : nullptr,record_group,cupqc_model.has_value());
                         }

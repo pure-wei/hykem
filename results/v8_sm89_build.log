@@ -1,0 +1,39 @@
+[0/1] Re-running CMake...
+-- Configuring done (0.8s)
+-- Generating done (0.0s)
+-- Build files have been written to: /home/wei/code/password/hykem/build-v7-cupqc
+[1/26] Building CXX object CMakeFiles/hykem_tls.dir/src/tls/async_kem_provider.cpp.o
+[2/26] Building CXX object CMakeFiles/bench_tls_bio.dir/benchmarks/bench_tls_bio.cpp.o
+[3/26] Building CXX object CMakeFiles/hykem_tls.dir/src/tls/tls_bio.cpp.o
+[4/26] Linking CXX static library libhykem_tls.a
+[5/26] Building CXX object CMakeFiles/test_tls_handshake.dir/tests/test_tls_handshake.cpp.o
+[6/26] Building CXX object CMakeFiles/hykem_scheduler.dir/src/scheduler/hybrid_scheduler.cpp.o
+[7/26] Linking CXX static library libhykem_scheduler.a
+[8/26] Linking CXX executable bench_primitives
+[9/26] Linking CXX executable bench_hybrid_cpu
+[10/26] Linking CXX executable bench_tls_bio
+[11/26] Building CUDA object CMakeFiles/bench_gpu_transfer.dir/benchmarks/bench_gpu_transfer.cu.o
+[12/26] Linking CXX executable test_tls_handshake
+[13/26] Linking CXX executable bench_gpu_transfer
+[14/26] Building CXX object CMakeFiles/test_dudect_timing.dir/tests/test_dudect_timing.cpp.o
+[15/26] Building CUDA object CMakeFiles/bench_gpu_colocation.dir/benchmarks/bench_gpu_colocation.cu.o
+[16/26] Linking CXX executable test_dudect_timing
+[17/26] Linking CXX executable bench_gpu_colocation
+[18/26] Building CUDA object CMakeFiles/bench_tls_handshake.dir/benchmarks/bench_tls_handshake.cu.o
+[19/26] Linking CXX executable bench_tls_handshake
+[20/26] Building CUDA object CMakeFiles/bench_open_loop.dir/benchmarks/bench_open_loop.cu.o
+[21/26] Linking CXX executable bench_open_loop
+[22/26] Building CUDA object CMakeFiles/bench_hybrid_overlap.dir/benchmarks/bench_hybrid_overlap.cu.o
+[23/26] Linking CXX executable bench_hybrid_overlap
+[24/26] Building CUDA object CMakeFiles/test_scheduler_and_pipeline.dir/tests/test_scheduler_and_pipeline.cu.o
+[25/26] Linking CXX executable test_scheduler_and_pipeline
+[1/10] Building CUDA object CMakeFiles/hykem_gpu.dir/src/gpu/mlkem_cuda_v2.cu.o
+[2/10] Linking CXX static library libhykem_gpu.a
+[3/10] Linking CXX executable bench_gpu_transfer
+[4/10] Linking CXX executable bench_gpu_colocation
+[5/10] Linking CXX executable test_gpu_mlkem_graph
+[6/10] Linking CXX executable bench_hybrid_overlap
+[7/10] Linking CXX executable bench_open_loop
+[8/10] Linking CXX executable test_scheduler_and_pipeline
+[9/10] Linking CXX executable test_dudect_timing
+[10/10] Linking CXX executable bench_tls_handshake

@@ -1,32 +1,32 @@
 % HyKEM CUDA and NVIDIA cuPQC
-% HyKEM inputs v7_sm89. In the preamble use \usepackage{booktabs}.
+% HyKEM inputs v8_sm89. In the preamble use \usepackage{booktabs}.
 % CUDA Event kernel medians in microseconds. Workspace is device scratch bytes per request.
 
-\begin{tabular}{lrrrrrr}
+\begin{tabular}{lrrrrrrrr}
 \toprule
-Group & $B$ & Replays & cuda\_v2 ($\mu$s) & cuPQC ($\mu$s) & cuda\_v2 (B) & cuPQC (B) \\
+Group & $B$ & Replays & cuda\_v2 ($\mu$s) & cuPQC ($\mu$s) & cuda\_v2 (B) & cuPQC (B) & Legacy ($\mu$s) & Legacy (B) \\
 \midrule
-A & 1 & 48 & 49.15 & 52.99 & 9760 & 6656 \\
-A & 4 & 48 & 49.98 & 53.25 & 9760 & 6656 \\
-A & 8 & 48 & 50.45 & 53.55 & 9760 & 6656 \\
-A & 16 & 48 & 51.20 & 57.34 & 9760 & 6656 \\
-A & 32 & 48 & 74.86 & 79.58 & 9760 & 6656 \\
-A & 64 & 48 & 71.26 & 79.34 & 9760 & 6656 \\
-A & 128 & 48 & 85.01 & 82.45 & 9760 & 6656 \\
-B & 1 & 48 & 49.12 & 52.96 & 9760 & 6656 \\
-B & 4 & 48 & 49.73 & 53.22 & 9760 & 6656 \\
-B & 8 & 48 & 49.15 & 53.01 & 9760 & 6656 \\
-B & 16 & 48 & 51.89 & 58.13 & 9760 & 6656 \\
-B & 32 & 48 & 51.98 & 58.06 & 9760 & 6656 \\
-B & 64 & 48 & 53.14 & 57.76 & 9760 & 6656 \\
-B & 128 & 48 & 83.39 & 78.00 & 9760 & 6656 \\
-C & 1 & 48 & 64.51 & 61.23 & 14880 & 10752 \\
-C & 4 & 48 & 67.36 & 66.37 & 14880 & 10752 \\
-C & 8 & 48 & 65.54 & 61.44 & 14880 & 10752 \\
-C & 16 & 48 & 88.29 & 87.06 & 14880 & 10752 \\
-C & 32 & 48 & 67.58 & 66.56 & 14880 & 10752 \\
-C & 64 & 48 & 86.26 & 87.63 & 14880 & 10752 \\
-C & 128 & 48 & 112.34 & 98.46 & 14880 & 10752 \\
+A & 1 & 336 & 49.15 & 53.14 & 5504 & 6656 & 49.15 & 9760 \\
+A & 4 & 336 & 47.10 & 50.90 & 5504 & 6656 & 47.10 & 9760 \\
+A & 8 & 336 & 46.08 & 54.27 & 5504 & 6656 & 46.08 & 9760 \\
+A & 16 & 336 & 46.08 & 53.47 & 5504 & 6656 & 46.08 & 9760 \\
+A & 32 & 336 & 48.13 & 54.27 & 5504 & 6656 & 48.13 & 9760 \\
+A & 64 & 336 & 47.10 & 53.25 & 5504 & 6656 & 47.86 & 9760 \\
+A & 128 & 336 & 80.53 & 79.68 & 5504 & 6656 & 81.23 & 9760 \\
+B & 1 & 336 & 45.97 & 49.15 & 5504 & 6656 & 45.90 & 9760 \\
+B & 4 & 336 & 46.08 & 49.36 & 5504 & 6656 & 46.08 & 9760 \\
+B & 8 & 336 & 46.08 & 49.23 & 5504 & 6656 & 46.08 & 9760 \\
+B & 16 & 336 & 48.13 & 54.02 & 5504 & 6656 & 48.00 & 9760 \\
+B & 32 & 336 & 48.13 & 54.27 & 5504 & 6656 & 48.13 & 9760 \\
+B & 64 & 336 & 48.48 & 54.11 & 5504 & 6656 & 49.07 & 9760 \\
+B & 128 & 336 & 80.13 & 76.34 & 5504 & 6656 & 80.43 & 9760 \\
+C & 1 & 336 & 60.42 & 57.34 & 9344 & 10752 & 60.42 & 14880 \\
+C & 4 & 336 & 61.30 & 57.34 & 9344 & 10752 & 61.25 & 14880 \\
+C & 8 & 336 & 61.44 & 57.34 & 9344 & 10752 & 61.44 & 14880 \\
+C & 16 & 336 & 62.46 & 61.44 & 9344 & 10752 & 62.46 & 14880 \\
+C & 32 & 336 & 63.36 & 62.05 & 9344 & 10752 & 63.22 & 14880 \\
+C & 64 & 336 & 90.40 & 85.04 & 9344 & 10752 & 86.83 & 14880 \\
+C & 128 & 336 & 104.59 & 94.61 & 9344 & 10752 & 105.63 & 14880 \\
 \bottomrule
 \end{tabular}
 
@@ -37,41 +37,105 @@ C & 128 & 48 & 112.34 & 98.46 & 14880 & 10752 \\
 \toprule
 Group & Workload & Route & Operations/s & p99 ($\mu$s) & Offered/s \\
 \midrule
-A & Closed B=128 & CPU & 93569 & 1581.0 & -- \\
-A & Steady 5 ms & CPU & 73047 & 552.7 & 72000 \\
-A & Burst 5 ms & CPU & 72366 & 3863.7 & 72000 \\
-A & TLS 128 & CPU & 9140 & 14012.5 & -- \\
-A & Closed B=128 & HyKEM (cuda\_v2) & 91381 & 1668.1 & -- \\
-A & Steady 5 ms & HyKEM (cuda\_v2) & 87707 & 3474.9 & 88000 \\
-A & Burst 5 ms & HyKEM (cuda\_v2) & 72405 & 3639.0 & 72000 \\
-A & TLS 128 & HyKEM (cuda\_v2) & 8952 & 14262.3 & -- \\
-A & Closed B=128 & HyKEM (cuPQC) & 92756 & 1733.3 & -- \\
-A & Steady 5 ms & HyKEM (cuPQC) & 73042 & 1006.8 & 72000 \\
-A & Burst 5 ms & HyKEM (cuPQC) & 55720 & 2574.2 & 56000 \\
-A & TLS 128 & HyKEM (cuPQC) & 9431 & 14420.4 & -- \\
-B & Closed B=128 & CPU & 79403 & 1909.5 & -- \\
-B & Steady 5 ms & CPU & 62350 & 557.3 & 62550 \\
-B & Burst 5 ms & CPU & 46926 & 2640.1 & 46900 \\
-B & TLS 128 & CPU & 9343 & 14673.7 & -- \\
-B & Closed B=128 & HyKEM (cuda\_v2) & 80301 & 2099.4 & -- \\
-B & Steady 5 ms & HyKEM (cuda\_v2) & 47248 & 1036.4 & 46900 \\
-B & Burst 5 ms & HyKEM (cuda\_v2) & 46954 & 2571.0 & 46900 \\
-B & TLS 128 & HyKEM (cuda\_v2) & 9595 & 12918.4 & -- \\
-B & Closed B=128 & HyKEM (cuPQC) & 80515 & 1989.1 & -- \\
-B & Steady 5 ms & HyKEM (cuPQC) & 47226 & 986.9 & 46900 \\
-B & Burst 5 ms & HyKEM (cuPQC) & 46950 & 2545.0 & 46900 \\
-B & TLS 128 & HyKEM (cuPQC) & 9623 & 12660.2 & -- \\
-C & Closed B=128 & CPU & 4671 & 32115.0 & -- \\
-C & Steady 5 ms & CPU & 3239 & 4663.4 & 3150 \\
-C & Burst 5 ms & CPU & 892 & 3723.5 & 900 \\
-C & TLS 128 & CPU & 1814 & 77040.2 & -- \\
-C & Closed B=128 & HyKEM (cuda\_v2) & 4755 & 31605.7 & -- \\
-C & Steady 5 ms & HyKEM (cuda\_v2) & 3203 & 4611.7 & 3150 \\
-C & Burst 5 ms & HyKEM (cuda\_v2) & 891 & 3933.6 & 900 \\
-C & TLS 128 & HyKEM (cuda\_v2) & 1872 & 77110.8 & -- \\
-C & Closed B=128 & HyKEM (cuPQC) & 4707 & 32390.9 & -- \\
-C & Steady 5 ms & HyKEM (cuPQC) & 2159 & 4560.3 & 2250 \\
-C & Burst 5 ms & HyKEM (cuPQC) & 1533 & 4673.1 & 1550 \\
-C & TLS 128 & HyKEM (cuPQC) & 1973 & 66839.8 & -- \\
+A & Closed B=128 & CPU & 92905 & 1704.3 & -- \\
+A & Steady 5 ms & CPU & 73043 & 393.4 & 72000 \\
+A & Burst 5 ms & CPU & 55754 & 2510.4 & 56000 \\
+A & TLS 128 & CPU & 8934 & 15885.7 & -- \\
+A & Closed B=128 & HyKEM (cuda\_v2) & 91665 & 1745.8 & -- \\
+A & Steady 5 ms & HyKEM (cuda\_v2) & 72995 & 887.0 & 72000 \\
+A & Burst 5 ms & HyKEM (cuda\_v2) & 72096 & 3838.0 & 72000 \\
+A & TLS 128 & HyKEM (cuda\_v2) & 9954 & 12940.1 & -- \\
+A & Closed B=128 & HyKEM (cuPQC) & 92009 & 1677.1 & -- \\
+A & Steady 5 ms & HyKEM (cuPQC) & 72969 & 916.5 & 72000 \\
+A & Burst 5 ms & HyKEM (cuPQC) & 55727 & 2644.1 & 56000 \\
+A & TLS 128 & HyKEM (cuPQC) & 9791 & 12778.6 & -- \\
+B & Closed B=128 & CPU & 77930 & 1923.9 & -- \\
+B & Steady 5 ms & CPU & 62366 & 542.3 & 62550 \\
+B & Burst 5 ms & CPU & 36383 & 1727.0 & 36500 \\
+B & TLS 128 & CPU & 8631 & 16610.5 & -- \\
+B & Closed B=128 & HyKEM (cuda\_v2) & 78711 & 2067.8 & -- \\
+B & Steady 5 ms & HyKEM (cuda\_v2) & 47180 & 806.8 & 46900 \\
+B & Burst 5 ms & HyKEM (cuda\_v2) & 46930 & 2896.4 & 46900 \\
+B & TLS 128 & HyKEM (cuda\_v2) & 8776 & 15477.8 & -- \\
+B & Closed B=128 & HyKEM (cuPQC) & 80952 & 1842.5 & -- \\
+B & Steady 5 ms & HyKEM (cuPQC) & 62457 & 1109.7 & 62550 \\
+B & Burst 5 ms & HyKEM (cuPQC) & 46932 & 2727.4 & 46900 \\
+B & TLS 128 & HyKEM (cuPQC) & 9068 & 14116.8 & -- \\
+C & Closed B=128 & CPU & 4771 & 31146.8 & -- \\
+C & Steady 5 ms & CPU & 3237 & 4844.5 & 3150 \\
+C & Burst 5 ms & CPU & 1538 & 4139.6 & 1550 \\
+C & TLS 128 & CPU & 1912 & 71222.9 & -- \\
+C & Closed B=128 & HyKEM (cuda\_v2) & 4805 & 31281.1 & -- \\
+C & Steady 5 ms & HyKEM (cuda\_v2) & 2161 & 4419.8 & 2250 \\
+C & Burst 5 ms & HyKEM (cuda\_v2) & 891 & 3990.9 & 900 \\
+C & TLS 128 & HyKEM (cuda\_v2) & 1979 & 70149.8 & -- \\
+C & Closed B=128 & HyKEM (cuPQC) & 4748 & 32769.5 & -- \\
+C & Steady 5 ms & HyKEM (cuPQC) & 3248 & 4410.2 & 3150 \\
+C & Burst 5 ms & HyKEM (cuPQC) & 1537 & 4286.1 & 1550 \\
+C & TLS 128 & HyKEM (cuPQC) & 1897 & 75706.3 & -- \\
+\bottomrule
+\end{tabular}
+
+% Median of seven round medians. Each pair uses the same group's batch and round.
+% Kernel speedup is control/cuda_v2 with a 95\% paired percentile interval.
+
+\begin{tabular}{lrrr}
+\toprule
+Group & $B$ & Control & cuda\_v2 kernel speedup \\
+\midrule
+A & 1 & cuPQC & 1.073 [1.044, 1.082] \\
+A & 1 & Legacy cuda\_v2 & 1.000 [0.997, 1.002] \\
+A & 4 & cuPQC & 1.081 [1.079, 1.083] \\
+A & 4 & Legacy cuda\_v2 & 1.000 [0.999, 1.000] \\
+A & 8 & cuPQC & 1.171 [1.156, 1.178] \\
+A & 8 & Legacy cuda\_v2 & 1.000 [1.000, 1.000] \\
+A & 16 & cuPQC & 1.160 [1.156, 1.169] \\
+A & 16 & Legacy cuda\_v2 & 1.000 [1.000, 1.000] \\
+A & 32 & cuPQC & 1.128 [1.128, 1.128] \\
+A & 32 & Legacy cuda\_v2 & 1.000 [0.999, 1.000] \\
+A & 64 & cuPQC & 1.130 [1.127, 1.130] \\
+A & 64 & Legacy cuda\_v2 & 1.000 [1.000, 1.016] \\
+A & 128 & cuPQC & 0.965 [0.958, 0.975] \\
+A & 128 & Legacy cuda\_v2 & 0.997 [0.987, 1.005] \\
+B & 1 & cuPQC & 1.069 [1.067, 1.071] \\
+B & 1 & Legacy cuda\_v2 & 0.999 [0.998, 0.999] \\
+B & 4 & cuPQC & 1.071 [1.067, 1.079] \\
+B & 4 & Legacy cuda\_v2 & 1.000 [1.000, 1.000] \\
+B & 8 & cuPQC & 1.075 [1.067, 1.079] \\
+B & 8 & Legacy cuda\_v2 & 1.000 [1.000, 1.000] \\
+B & 16 & cuPQC & 1.126 [1.122, 1.128] \\
+B & 16 & Legacy cuda\_v2 & 1.000 [0.996, 1.000] \\
+B & 32 & cuPQC & 1.128 [1.128, 1.129] \\
+B & 32 & Legacy cuda\_v2 & 1.000 [0.999, 1.000] \\
+B & 64 & cuPQC & 1.106 [1.072, 1.119] \\
+B & 64 & Legacy cuda\_v2 & 1.000 [0.989, 1.012] \\
+B & 128 & cuPQC & 0.952 [0.949, 0.952] \\
+B & 128 & Legacy cuda\_v2 & 1.002 [0.999, 1.005] \\
+C & 1 & cuPQC & 0.949 [0.944, 0.949] \\
+C & 1 & Legacy cuda\_v2 & 1.000 [1.000, 1.001] \\
+C & 4 & cuPQC & 0.936 [0.933, 0.938] \\
+C & 4 & Legacy cuda\_v2 & 0.999 [0.997, 1.000] \\
+C & 8 & cuPQC & 0.939 [0.937, 0.940] \\
+C & 8 & Legacy cuda\_v2 & 1.000 [0.997, 1.000] \\
+C & 16 & cuPQC & 0.984 [0.983, 0.984] \\
+C & 16 & Legacy cuda\_v2 & 1.000 [0.995, 1.000] \\
+C & 32 & cuPQC & 0.984 [0.971, 0.992] \\
+C & 32 & Legacy cuda\_v2 & 1.000 [0.998, 1.010] \\
+C & 64 & cuPQC & 1.008 [0.991, 1.019] \\
+C & 64 & Legacy cuda\_v2 & 0.999 [0.991, 1.010] \\
+C & 128 & cuPQC & 0.904 [0.897, 0.904] \\
+C & 128 & Legacy cuda\_v2 & 1.006 [1.000, 1.012] \\
+\bottomrule
+\end{tabular}
+
+% Co-location throughput median across seven paired rounds at eight streams, B=32.
+
+\begin{tabular}{lrr}
+\toprule
+Group & cuda\_v2 (req/s) & cuPQC (req/s) \\
+\midrule
+A & 455170 & 603412 \\
+B & 460125 & 612528 \\
+C & 280923 & 290468 \\
 \bottomrule
 \end{tabular}

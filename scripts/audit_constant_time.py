@@ -10,25 +10,27 @@ import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[1]
-REVIEWED_REVISION = "bd5fe67 + V7 transport review"
+REVIEWED_REVISION = "c1d72cd + V8 workspace and transport review"
 # The source provenance discussion in render_report applies to these exact
 # files. Changed source requires a new review, even if disassembly still passes.
 REVIEWED_SHA256 = {
-    "src/gpu/mlkem_cuda_v2.cu": "64f7ef03c49ee8dac1224db06549b7d647d5a4b89b9e2f00e0092d4b3ad4bb81",
+    "src/gpu/mlkem_cuda_v2.cu": "5363a3e15465d1ef82edb22461768298a7a9bb6e4b676832a47e8931f973ede8",
     "src/gpu/mlkem768_device.cuh": "43b542b69a6fd022be296e620a6080736284f5e4f5c0ab587810030fff060b2a",
-    "src/gpu/gpu_batch.cu": "c260ade2e3af4a05a766d2d326a9692e394a1e4ce141a98e73397e1014ebd10f",
+    "src/gpu/gpu_batch.cu": "253f2638adfff2e46fccc57644d1d7d27243d7354e1332f18d58f4f584568391",
     "src/gpu/mlkem_cupqc.cu": "07035a44aae9ee5564b02e64631d56cab4ff8db5de17506468ece57ee4dcc38c",
-    "src/gpu/gpu_backend.cu": "70075e40ed52f44f537caaec932248da65fb52a1a7fa3de301149d2edf623042",
+    "src/gpu/gpu_backend.cu": "b262f9c02050d77c68f5b704853e1827dca5b48f9314d7a92159a7ab6d03949f",
     "src/gpu/gpu_internal.hpp": "e79f3b6fcb2a6b80c5de80e72c186a5c71d307e461340ba3235f256b5881671c",
     "src/gpu/mlkem_batch_validation.cpp": "d8b5cf1fcabb40c4ccaf079feaf72de0726a8631abf7e743488e31d5347edd57",
     "src/gpu/mlkem_batch_validation.hpp": "c5b5a3b5d91971415512040790c7266dfa50c41f5be9a57aa679140311a9359d",
-    "include/hykem/gpu_backend.hpp": "294fea2840c23831dbe60e7e5f2d22c6b601cd78e7a6e1d319243fdd497b8865",
+    "include/hykem/gpu_backend.hpp": "8860f47c0f93ec0e3fdb5e11c91b5dbe68b75315d7def70834fe71d5d4b74318",
     "src/cpu/hybrid_cpu.cpp": "151e5cdb76c366cb834502b45f7ec81d8fcb00186296e9874554ab1dff3d147b",
 }
 STAGES = ("mlkem_warp_hash", "mlkem_matrix_gen_fused", "mlkem_noise_decode_fused", "mlkem_ntt_fused")
-LAYOUTS = ("AoS", "SoA", "AoSoA")
-VARIANTS = {(rank, layout, stage) for rank, layout in ((3, 0), (3, 1), (3, 2), (4, 1)) for stage in STAGES}
-VARIANT = re.compile(f"({'|'.join(STAGES)})IL\\w*WorkspaceLayoutE([0-2])ELj([34])E")
+LAYOUTS = ("AoS", "SoA", "AoSoA", "Compact SoA")
+VARIANTS = {(rank, layout, stage) for rank, layout in ((3, 0), (3, 1), (3, 2), (3, 3), (4, 1), (4, 3))
+            for stage in STAGES}
+LEGACY_VARIANTS = {variant for variant in VARIANTS if variant[1] != 3}
+VARIANT = re.compile(f"({'|'.join(STAGES)})IL\\w*WorkspaceLayoutE([0-3])ELj([34])E")
 SASS_ARCH = re.compile(r"(?m)^[ \t]*code for (sm_\w+)[ \t]*$")
 SASS_FUNCTION = re.compile(r"(?m)^[ \t]*Function[ \t]*:[ \t]*(\w+)[ \t]*$")
 SASS_INSTRUCTION = re.compile(
@@ -154,6 +156,7 @@ def render_report(arch, archive, cuobjdump_version, raw, baseline_raw):
     sass, ptx, resource = sass_entries(raw[0], arch), ptx_entries(raw[1], arch), resources(raw[2], arch)
     has_ptx = PTX_TARGET.search(raw[1]) is not None
     baseline = sass_entries(baseline_raw, arch) if baseline_raw is not None else None
+    baseline_scope = VARIANTS if baseline and any(key[1] == 3 for key in baseline) else LEGACY_VARIANTS
     issues = []
     source_rows = []
     for name, expected in REVIEWED_SHA256.items():
@@ -165,7 +168,8 @@ def render_report(arch, archive, cuobjdump_version, raw, baseline_raw):
     for label, found in (("SASS", sass), ("资源记录", resource), ("PTX", ptx), ("对照 SASS", baseline)):
         if found is None or (label == "PTX" and not has_ptx):
             continue
-        for variant in sorted(VARIANTS - found.keys()):
+        scope = baseline_scope if label == "对照 SASS" else VARIANTS
+        for variant in sorted(scope - found.keys()):
             issues.append(f"缺少目标架构的 {label} {variant_name(variant)}")
     rows = []
     words = []
@@ -181,6 +185,8 @@ def render_report(arch, archive, cuobjdump_version, raw, baseline_raw):
             issues.append(f"局部内存或栈门禁未通过 {name}")
         if not {"REG", "STACK", "LOCAL", "SHARED"} <= usage.keys():
             issues.append(f"资源记录不完整 {name}")
+        if variant[1] == 3 and usage.get("REG", 41) > 40:
+            issues.append(f"{arch} 紧凑路径超过每线程 40 个寄存器 {name}")
         if counters["bad_transfers"]:
             issues.append(f"存在间接跳转或未覆盖的辅助调用目标 {name}")
         if baseline is not None and variant in baseline and machine_words(baseline[variant]) != machine:
@@ -191,11 +197,11 @@ def render_report(arch, archive, cuobjdump_version, raw, baseline_raw):
         rows.append("| " + " | ".join(map(str, [name, *fields])) + " |")
 
     lines = [
-        f"# HyKEM V7 CUDA 常量时间静态审计 · {arch}", "",
+        f"# HyKEM V8 CUDA 常量时间静态审计 · {arch}", "",
         f"**{'需复核' if issues else '通过已定义的静态门禁'}**。源码审阅以 `{REVIEWED_REVISION}` 为基准。",
         f"反汇编对象为 `{archive.name}`，SHA-256 `{digest(archive.read_bytes())}`。",
         f"`{cuobjdump_version}`。", "",
-        "范围覆盖 V2 CUDA 生产 SoA 路径的 ML-KEM-768 和 ML-KEM-1024，以及同文件的 ML-KEM-768 AoS / AoSoA 变体。",
+        "范围覆盖生产紧凑 SoA 与 V7 SoA 对照的 ML-KEM-768 和 ML-KEM-1024，以及 ML-KEM-768 AoS / AoSoA 变体。",
         "审阅包含 cuPQC 的开源适配层。闭源库内部实现、驱动、固件、寄存器残留和共租户侧信道在审计范围之外。",
         "静态审阅与未检出统计显著的时序差异均不能代替形式化侧信道证明。", "",
         "## 目标指令与资源", "",
@@ -210,9 +216,9 @@ def render_report(arch, archive, cuobjdump_version, raw, baseline_raw):
     if baseline is None:
         lines.extend(["本次未提供同架构基准反汇编。源码门禁和当前二进制检查仍执行。", ""])
     else:
-        comparison_issues = bool(VARIANTS - (sass.keys() & baseline.keys())) or any("对照" in issue for issue in issues)
+        comparison_issues = bool(baseline_scope - (sass.keys() & baseline.keys())) or any("对照" in issue for issue in issues)
         lines.extend([f"提供的对照 SASS 文本 SHA-256 `{digest(baseline_raw.encode())}`。",
-                      f"目标范围内的原生指令逐字节对照{'有差异或缺少条目' if comparison_issues else '一致'}。", ""])
+                      f"{len(baseline_scope)} 个对照变体的原生指令逐字节对照{'有差异或缺少条目' if comparison_issues else '一致'}。", ""])
     if issues:
         lines.extend(["## 待处理项", "", *[f"- {issue}" for issue in issues], ""])
     lines.extend([
@@ -224,6 +230,7 @@ def render_report(arch, archive, cuobjdump_version, raw, baseline_raw):
         "| `mlkem_noise_decode_fused` | 由公开的项号、rank、lane、多项式号与循环计数选择噪声生成或公钥解码 | 私有 PRF seed 与采样位只进入算术，写地址由系数序号计算 |",
         "| `mlkem_ntt_fused`、`field`、`compress` | NTT `zetas` 由公开的蝶形层次与线程序号索引，密文地址由公开的布局和编码位置计算 | 系数参与模算术与位打包，`r/u` 共享内存由 volatile 写零 |",
         "| `KernelArgs` 与 `Workspace` | 指针、公开容量、stride、字段号和项号计算地址 | 布局不使用秘密作索引 |",
+        "| `Compact SoA` | PRF 地址只由公开的项号、poly、lane 和系数号计算，所有 Warp 读完 seed 后使用 block barrier | 第零个 PRF 输出覆盖 seed，原始 4-bit 噪声由 NTT 固定算术解码，公钥直接读入 |",
         "| cuPQC `encapsulate_kernel` 适配层 | 公开 `actual`、项号、stride、线程号与描述符尺寸 | 通过同一 slot 传入新鲜 coins，`execute` 完成后同步并用 volatile 清零显式 shared scratch |", "",
         "## 槽位清理与退出", "",
         "| 路径 | 可复核的源码行为 |",
@@ -252,7 +259,7 @@ def main():
     parser.add_argument("--cuobjdump", type=Path, help="CUDA toolkit binary, inferred from CMake by default")
     parser.add_argument("--baseline-sass", type=Path, help="optional same-target cuobjdump --dump-sass output")
     args = parser.parse_args()
-    destination = args.output or ROOT / f"results/v7_{args.arch.replace('_', '')}_constant_time_audit.md"
+    destination = args.output or ROOT / f"results/v8_{args.arch.replace('_', '')}_constant_time_audit.md"
     try:
         build_dir = args.build_dir.resolve()
         archive = build_dir / "libhykem_gpu.a"

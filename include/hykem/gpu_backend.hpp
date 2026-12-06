@@ -15,7 +15,7 @@ namespace hykem {
 enum class HostMemory { pageable, pinned };
 enum class GpuImplementation {
     cuda_baseline, cupqc_async, cuda_v2_transport, cuda_v2_validate, cuda_v2_hash, cuda_v2_sampling,
-    cuda_v2_ntt, cuda_v2_soa, cuda_v2_aosoa, cuda_v2
+    cuda_v2_ntt, cuda_v2_soa, cuda_v2_aosoa, cuda_v2, cuda_v2_legacy
 };
 
 inline constexpr const char* gpu_implementation_name(GpuImplementation implementation) {
@@ -30,6 +30,7 @@ inline constexpr const char* gpu_implementation_name(GpuImplementation implement
         case GpuImplementation::cuda_v2_soa: return "cuda_v2_soa";
         case GpuImplementation::cuda_v2_aosoa: return "cuda_v2_aosoa";
         case GpuImplementation::cuda_v2: return "cuda_v2";
+        case GpuImplementation::cuda_v2_legacy: return "cuda_v2_legacy";
     }
     return "unknown";
 }
@@ -55,7 +56,7 @@ inline constexpr std::array<const char*, 4> cuda_v2_stage_names{
 };
 
 inline constexpr bool uses_warp_sampling(GpuImplementation impl) {
-    return impl >= GpuImplementation::cuda_v2_hash && impl <= GpuImplementation::cuda_v2;
+    return impl >= GpuImplementation::cuda_v2_hash && impl <= GpuImplementation::cuda_v2_legacy;
 }
 
 inline constexpr std::size_t gpu_stage_count(GpuImplementation impl) {
@@ -125,8 +126,10 @@ struct GpuRequest {
 class GpuBackend {
 public:
     GpuBackend(std::size_t bytes_per_slot, HostMemory memory);
+    // Eager-only backends allocate one slot and do not build CUDA Graphs.
     GpuBackend(GpuImplementation implementation, const std::vector<unsigned>& buckets,
-               bool measure_kernel_stages = false, Group group = Group::x25519_mlkem768);
+               bool measure_kernel_stages = false, Group group = Group::x25519_mlkem768,
+               bool eager_only = false);
     ~GpuBackend();
     GpuBackend(const GpuBackend&) = delete;
     GpuBackend& operator=(const GpuBackend&) = delete;
@@ -178,6 +181,7 @@ private:
 
     HostMemory memory_;
     std::array<SlotBuffer, 2> slots_{};
+    std::size_t slot_count_ = slots_.size();
     BatchState* batch_ = nullptr;
 };
 

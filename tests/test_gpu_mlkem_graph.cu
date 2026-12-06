@@ -63,6 +63,11 @@ void check_backend(GpuImplementation implementation, const std::vector<unsigned>
     const bool measure = group != group_a && implementation == GpuImplementation::cuda_v2;
     GpuBackend gpu(implementation, buckets, measure, group);
     require(gpu.group() == group, "GPU batch bound to the wrong group");
+    if (implementation == GpuImplementation::cuda_v2) {
+        const auto budget = group == Group::p384_mlkem1024 ? 10752 : 6656;
+        require(gpu.workspace_bytes_per_request() <= static_cast<std::size_t>(budget),
+                "native ML-KEM workspace exceeds the compact allocation budget");
+    }
     std::vector<KemKey> keys;
     Bytes packed;
     for (unsigned i = 0; i < buckets.back(); ++i) {

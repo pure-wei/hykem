@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, verify, calibrate and measure HyKEM V7 on Linux."""
+"""Build, verify, calibrate and measure HyKEM V8 on Linux."""
 
 import argparse
 import csv
@@ -127,15 +127,15 @@ def migration_config(overlap, base, destination):
     destination.write_text(f"# Eight rates bracket closed B=16 CPU capacity ({capacity:.1f} requests/s).\n" + content)
     return destination
 
-def merge(sources, destination, expected_per_group):
+def merge(sources, destination, expected_per_group, groups=None):
     group_rows = [read_rows(source) for source in sources]
     if any(len(rows) != expected_per_group for rows in group_rows):
         raise ValueError(f"expected {expected_per_group} rows per group for {destination}")
     rows = [row for group in group_rows for row in group]
     if not rows or any(row.keys() != rows[0].keys() or None in row.values() for row in rows):
         raise ValueError(f"incomplete rows or differing CSV schemas for {destination}")
-    if {r["group"] for r in rows} != set(GROUPS.values()):
-        raise ValueError(f"expected data from all three groups in {destination}")
+    if {r["group"] for r in rows} != set(groups or GROUPS.values()):
+        raise ValueError(f"unexpected groups in {destination}")
     with destination.open("w", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()
@@ -150,10 +150,12 @@ def cupqc_comparison(build, out, costs, tag, arch, cpus, certs, closed_config, o
     with tempfile.TemporaryDirectory(prefix=f"hykem-{tag}-cupqc-", dir=out) as work:
         scratch = Path(work)
         for key, group in GROUPS.items():
-            paths = {name: scratch / f"{key}_{name}.csv" for name in ("events", "overlap", "open_loop", "tls")}
+            paths = {name: scratch / f"{key}_{name}.csv" for name in ("events", "overlap", "open_loop", "tls", "colocation")}
             common = (*pinned, build / "bench_hybrid_overlap", "--group", group, "--config", closed_config,
                       "--backend", "cuda_v2", "--compare", "cupqc_async")
-            run(*common, "--compare-events", "--output", paths["events"], env=env)
+            run(*common, "--workspace-comparison", "--output", paths["events"], env=env)
+            run(*pinned, build / "bench_gpu_colocation", "--group", group, "--cpus", cpus,
+                "--output", paths["colocation"], env=env)
             run(*common, "--graph-only", "--output", paths["overlap"], env=env)
             models = {}
             for backend in ("cuda_v2", "cupqc_async"):
@@ -163,14 +165,26 @@ def cupqc_comparison(build, out, costs, tag, arch, cpus, certs, closed_config, o
             effective_open = group_open_config(key, open_config, paths["overlap"],
                                                out / f"{tag}_cupqc_group_{key}_open.conf", frozen)
             model_args = ("--model", models["cuda_v2"], "--cupqc-model", models["cupqc_async"])
-            run(*pinned, build / "bench_open_loop", "--group", group, "--config", effective_open,
-                *model_args, "--output", paths["open_loop"], env=env)
-            run(*pinned, build / "bench_tls_handshake", "--group", group, *model_args,
-                "--certs", certs, "--cpus", cpus, "--concurrency", "64,128", "--output", paths["tls"], env=env)
+            open_loop = (*pinned, build / "bench_open_loop", "--group", group, "--config", effective_open, *model_args)
+            tls = (*pinned, build / "bench_tls_handshake", "--group", group, *model_args, "--certs", certs, "--cpus", cpus)
+            if key != "c":
+                paths.update({name: scratch / f"{key}_{name}.csv" for name in ("system_open_loop", "system_tls", "tls_rtt")})
+                run(*open_loop, "--system-stack", "--output", paths["system_open_loop"], env=env)
+                run(*tls, "--system-stack", "--concurrency", "64,128", "--output", paths["system_tls"], env=env)
+                samples = [scratch / f"{key}_rtt_{rtt}.csv" for rtt in (0, 1, 10)]
+                for rtt, sample in zip((0, 1, 10), samples):
+                    run(*tls, "--concurrency", 128, "--rtt-ms", rtt, "--output", sample, env=env)
+                merge(samples, paths["tls_rtt"], 15, (group,))
+            run(*open_loop, "--output", paths["open_loop"], env=env)
+            run(*tls, "--concurrency", "64,128", "--output", paths["tls"], env=env)
             for name, path in paths.items():
                 files[name].append(path)
-        for name, size in (("events", 672), ("overlap", 147), ("open_loop", 648), ("tls", 30)):
+        for name, size in (("events", 7056), ("overlap", 147), ("open_loop", 648), ("tls", 30)):
             merge(files[name], out / f"{tag}_cupqc_{name}.csv", size)
+        merge(files["colocation"], out / f"{tag}_gpu_colocation.csv", 112)
+        hybrid_groups = (GROUPS["a"], GROUPS["b"])
+        for name, size in (("system_open_loop", 1344), ("system_tls", 40), ("tls_rtt", 45)):
+            merge(files[name], out / f"{tag}_{name}.csv", size, hybrid_groups)
     archive = build / "libhykem_cupqc.a"
     raw = output("cuobjdump", "--gpu-architecture", arch, "--dump-resource-usage", archive, env=env)
     resource_log = out / f"{tag}_cupqc_cuda_resources.log"
@@ -198,7 +212,7 @@ def rel(path, directory):
     return os.path.relpath(path, directory)
 
 
-def resource_rows(log):
+def resource_rows(log, layout=3):
     """Extract launched SoA kernel shapes, with the original symbol in the raw log."""
     names = {
         "mlkem_warp_hash": "Hash",
@@ -215,12 +229,10 @@ def resource_rows(log):
         if not match:
             continue
         kind = next((name for name in names if name in current), None)
-        if not kind or "WorkspaceLayout)1" not in current:
+        specialization = re.search(r"WorkspaceLayout\)(\d+),\s*([34])(?:u|ul)?\s*>", current)
+        if not kind or not specialization or int(specialization[1]) != layout:
             continue
-        if re.search(r"\b[34](?:u|ul)?\s*[,>]", current):
-            rank = re.search(r"\b([34])(?:u|ul)?\s*[,>]", current).group(1)
-        else:
-            rank = "3"
+        rank = specialization[2]
         reg, stack, shared, local = match.groups()
         result.append((rank, names[kind], reg, stack, local, shared))
     return sorted(set(result), key=lambda row: (row[0], list(names.values()).index(row[1])))
@@ -236,11 +248,12 @@ def cupqc_resource_rows(log):
 def record_event_resources(out, tag):
     fields = ("peak_registers_per_thread", "peak_stack_bytes", "peak_local_bytes_per_thread", "peak_shared_bytes_per_block")
     resources = defaultdict(list)
-    for backend, records in (("cuda_v2", resource_rows(out / f"{tag}_cuda_resources.log")),
+    native = out / f"{tag}_cuda_resources.log"
+    for backend, records in (("cuda_v2", resource_rows(native)), ("cuda_v2_legacy", resource_rows(native, layout=1)),
                              ("cupqc_async", cupqc_resource_rows(out / f"{tag}_cupqc_cuda_resources.log"))):
         for rank, _, *shape in records:
             resources[rank, backend].append(tuple(map(int, shape)))
-    if set(resources) != {(rank, impl) for rank in ("3", "4") for impl in ("cuda_v2", "cupqc_async")}:
+    if set(resources) != {(rank, impl) for rank in ("3", "4") for impl in ("cuda_v2", "cuda_v2_legacy", "cupqc_async")}:
         raise ValueError("missing cuobjdump records for a compared ML-KEM variant")
     peaks = {key: dict(zip(fields, map(max, zip(*shapes)))) for key, shapes in resources.items()}
     path = out / f"{tag}_cupqc_events.csv"
@@ -275,7 +288,7 @@ def cupqc_report_lines(out, tag):
             kernel = [f"{mid(r, 'kernel_us'):.2f}" for r in rows]
             workspace = [f"{mid(r, 'workspace_bytes_per_request'):.0f}" for r in rows]
             lines.append("| " + " | ".join((label.upper(), str(batch), *kernel, *workspace)) + " |")
-    lines.extend(["", "The kernel column is the median CUDA Event interval over 48 isolated Graph replays. "
+    lines.extend(["", "The kernel column is the median CUDA Event interval over seven rounds of 48 isolated Graph replays. "
                   "Workspace excludes transfers and counts global scratch allocated per bucket entry.", "",
                   "| Variant | Stage | REG/thread | STACK B | LOCAL B | SHARED B/block |",
                   "|---|---|---:|---:|---:|---:|"])
@@ -351,10 +364,10 @@ def compare_open_loop(old, current):
     previous = defaultdict(list)
     for r in old:
         previous[r["group"], r["scenario"], int(r["sla_us"]), r["policy"], int(r["target_rate"])].append(r)
-    lines = ["### V6 / V7 matched arrival grids", "",
+    lines = ["### V6 / V8 matched arrival grids", "",
              "Highest sustainable offered rate / successful throughput in k requests/s, and p99 in µs. "
              "A dash means all tested points missed a gate in at least one round.", "",
-             "| Group | Scenario | SLA ms | V6 CPU | V6 SLA | V7 CPU | V7 SLA |",
+             "| Group | Scenario | SLA ms | V6 CPU | V6 SLA | V8 CPU | V8 SLA |",
              "|---|---|---:|---:|---:|---:|---:|"]
     for group in GROUPS.values():
         hybrid = "sla_hybrid" if group == GROUPS["a"] else "sla_hybrid_calibrated"
@@ -378,7 +391,7 @@ def write_report(path, arch, cpus, device, closed, arrivals, tls, resources, mod
     parent = path.parent
     tag = path.stem.removesuffix("_report")
     lines = [
-        f"# HyKEM V7 · {arch}", "",
+        f"# HyKEM V8 · {arch}", "",
         f"GPU **{device[1]}**, driver {device[3]}, four physical CPU cores `{cpus}`. "
         f"Source `{output('git', 'rev-parse', '--short', 'HEAD')}` and the measured working tree. "
         "Measurements use the same fixed TLS certificate and `TLS_AES_256_GCM_SHA384`.",
@@ -436,9 +449,9 @@ def write_report(path, arch, cpus, device, closed, arrivals, tls, resources, mod
                   + " · ".join(f"[Group {k.upper()} profile]({profile.name})" for k, profile in profiles.items()), ""])
     if controls:
         lines.extend(["### Same-key-size Group A control", "",
-            "The pre-V4 and V7 Group A binaries ran the same closed matrix sequentially. "
+            "The pre-V4 and V8 Group A binaries ran the same closed matrix sequentially. "
             "This check measures potential implementation regressions with identical parameters.", "",
-            "| B | V3/V7 Graph p50 µs | V3/V7 Graph kernel µs |",
+            "| B | V3/V8 Graph p50 µs | V3/V8 Graph kernel µs |",
             "|---:|---:|---:|"])
         for b in BUCKETS:
             old = [r for r in controls if int(r["batch"]) == b and r["path"] == "gpu_overlap_graph"]
@@ -680,7 +693,7 @@ def main():
     out = args.output_dir.resolve()
     costs = args.cost_dir.resolve()
     certs = args.certs.resolve()
-    tag = "v7_" + arch.replace("_", "")
+    tag = "v8_" + arch.replace("_", "")
     build = (args.build_dir or ROOT / ("build-" + tag.replace("_", "-"))).resolve()
     for directory in (out, costs):
         directory.mkdir(parents=True, exist_ok=True)
@@ -789,7 +802,7 @@ def main():
             if args.require_ncu and "| Kernel |" not in profiles[key].read_text():
                 counter_failures.append(group)
 
-    timing = out / f"v7_dudect_{arch.replace('_', '')}.json"
+    timing = out / f"v8_dudect_{arch.replace('_', '')}.json"
     timing_csv = timing.with_suffix(".csv")
     timing.unlink(missing_ok=True)
     timing_csv.unlink(missing_ok=True)
@@ -811,12 +824,14 @@ def main():
     write_report(report, arch, cpus, device, closed, open_loop, handshakes, resource_log, models, profiles, controls, certs,
                  args.freeze_v4_sm89, args.stress_rounds)
     if sdk_root:
+        from report_v8 import v8_sections
+
         with report.open("a") as file:
-            file.write("\n" + "\n".join(cupqc_report_lines(out, tag)))
+            file.write("\n" + "\n".join(cupqc_report_lines(out, tag) + v8_sections(out, tag)))
     figures = out / f"figures_{arch.replace('_', '')}"
     overlay = ["--full-offload-csv", args.full_offload_csv.resolve()] if args.full_offload_csv else []
     run(sys.executable, ROOT / "scripts" / "generate_paper_figures.py", "--results-dir", out, "--arch", arch,
-        "--revision", "v7", "--out-dir", figures, *overlay, env=env)
+        "--revision", "v8", "--out-dir", figures, *overlay, env=env)
     append_timing_report(report, timing_result, timing_alarm, timing, audit, figures, budget_summary)
     print(report)
     if timing_alarm or counter_failures:

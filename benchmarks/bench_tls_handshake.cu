@@ -2,7 +2,6 @@
 #include "hykem/tls_bio.hpp"
 
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <chrono>
 #include <ctime>
@@ -11,6 +10,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -32,6 +32,8 @@ struct Options {
     unsigned batch = 16;
     unsigned max_wait_us = 250;
     unsigned planning_sla_us = 5'000;
+    std::optional<unsigned> rtt_ms;
+    bool system_stack = false;
 };
 
 unsigned positive(const std::string& value) {
@@ -58,6 +60,10 @@ Options parse_options(int argc, char** argv) {
     Options options;
     for (int i = 1; i < argc; ++i) {
         const std::string flag = argv[i];
+        if (flag == "--system-stack") {
+            options.system_stack = true;
+            continue;
+        }
         if (++i == argc) throw std::invalid_argument("missing value for " + flag);
         const std::string value = argv[i];
         if (flag == "--group") options.group = value;
@@ -72,13 +78,22 @@ Options parse_options(int argc, char** argv) {
         else if (flag == "--batch") options.batch = positive(value);
         else if (flag == "--max-wait-us") options.max_wait_us = positive(value);
         else if (flag == "--planning-sla-us") options.planning_sla_us = positive(value);
-        else throw std::invalid_argument("unknown option " + flag);
+        else if (flag == "--rtt-ms") {
+            if (value != "0" && value != "1" && value != "10") {
+                throw std::invalid_argument("--rtt-ms must be 0, 1, or 10");
+            }
+            options.rtt_ms = value == "0" ? 0 : positive(value);
+        } else throw std::invalid_argument("unknown option " + flag);
     }
     if (options.group.empty() || options.model.empty() || options.max_wait_us > options.planning_sla_us) {
         throw std::invalid_argument("require --group and --model with hold time within the planning SLA");
     }
+    if ((options.system_stack && options.rtt_ms) ||
+        ((options.system_stack || options.rtt_ms) && options.cupqc_model.empty())) {
+        throw std::invalid_argument("--system-stack and --rtt-ms are distinct comparisons requiring --cupqc-model");
+    }
     if (options.concurrency.empty()) {
-        options.concurrency = {64, 128};
+        options.concurrency = options.rtt_ms ? std::vector<unsigned>{128} : std::vector<unsigned>{64, 128};
         if (options.cupqc_model.empty()) options.concurrency.push_back(256);
     }
     for (const auto concurrency : options.concurrency) {
@@ -134,7 +149,7 @@ std::uint64_t worker_cpu_ns(const CpuWorkers& workers) {
     return current_thread_cpu_ns() + workers.background_cpu_ns();
 }
 
-enum class Mode { native, fixed, sla, sla_cuda_v2, sla_cupqc };
+enum class Mode { native, fixed, sla, sla_cuda_v2, sla_cupqc, raw_cupqc };
 
 const char* mode_name(Mode mode) {
     switch (mode) {
@@ -143,16 +158,23 @@ const char* mode_name(Mode mode) {
         case Mode::sla: return "hykem_async_tls_sla";
         case Mode::sla_cuda_v2: return "hykem_async_tls_sla_cuda_v2";
         case Mode::sla_cupqc: return "hykem_async_tls_sla_cupqc";
+        case Mode::raw_cupqc: return "raw_cupqc_tls";
     }
     throw std::invalid_argument("unknown TLS measurement mode");
 }
 
+SchedulingPolicy scheduler_policy(Mode mode) {
+    if (mode == Mode::raw_cupqc) return SchedulingPolicy::raw_cupqc_fixed;
+    if (mode == Mode::fixed) return SchedulingPolicy::fixed_batch_gpu;
+    return SchedulingPolicy::sla_hybrid;
+}
+
 Measurement native_round(const TlsBioContexts& contexts, CpuWorkers& workers,
-                         unsigned connections, unsigned concurrency) {
+                         unsigned connections, unsigned concurrency, std::chrono::milliseconds rtt) {
     const auto process_start = std::clock();
     const auto cpu_start = worker_cpu_ns(workers);
     const auto start = Clock::now();
-    auto tls = contexts.handshake_parallel(workers, connections, concurrency, deadline, true);
+    auto tls = contexts.handshake_parallel(workers, connections, concurrency, deadline, true, {}, {}, {}, rtt);
     const auto wall = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
     const auto cpu = (worker_cpu_ns(workers) - cpu_start) / 1000.0;
     return {std::move(tls), {}, wall, cpu, (std::clock() - process_start) * 1e6 / CLOCKS_PER_SEC};
@@ -161,9 +183,10 @@ Measurement native_round(const TlsBioContexts& contexts, CpuWorkers& workers,
 Measurement async_round(const TlsBioContexts& contexts, CpuWorkers& workers, GpuBackend& gpu,
                         const CostModel& model, Group group, const Options& options, unsigned connections,
                         unsigned concurrency, SchedulingPolicy policy) {
+    const bool raw = policy == SchedulingPolicy::raw_cupqc_fixed;
     const SchedulerOptions settings{
         policy, 10'000'000u, options.max_wait_us, options.batch, 4u, options.batch,
-        2u, concurrency, 2u, 10u, 0.20, true, options.planning_sla_us, 1'000u
+        2u, concurrency, raw ? 1u : 2u, 10u, 0.20, true, raw ? 0u : options.planning_sla_us, 1'000u
     };
     HybridScheduler scheduler(workers, &gpu, model, settings);
     const auto process_start = std::clock();
@@ -180,31 +203,36 @@ Measurement async_round(const TlsBioContexts& contexts, CpuWorkers& workers, Gpu
                     auto& response = *result.result;
                     completion(TlsKemResult{std::move(response.share), std::move(response.shared_secret)});
                 });
-        }, [&] { return scheduler.poll(); }, {scheduler.work_signal(), [&] { return scheduler.next_wake(); }});
+        }, [&] { return scheduler.poll(); }, {scheduler.work_signal(), [&] { return scheduler.next_wake(); }},
+        std::chrono::milliseconds(options.rtt_ms.value_or(0)));
     scheduler.drain();
     const auto wall = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
     const auto cpu = (worker_cpu_ns(workers) - cpu_start) / 1000.0;
     const auto stats = scheduler.stats();
     if (tls.provider_submissions != connections || tls.async_pauses != tls.async_resumes ||
-        (policy == SchedulingPolicy::fixed_batch_gpu && stats.gpu_requests != connections) ||
+        ((policy == SchedulingPolicy::fixed_batch_gpu || raw) && stats.gpu_requests != connections) ||
+        (raw && stats.peak_in_flight != 1) ||
         stats.gpu_requests + stats.cpu_requests != connections) {
         throw std::runtime_error("TLS async run did not finish its scheduled KEM requests");
     }
     return {std::move(tls), stats, wall, cpu, (std::clock() - process_start) * 1e6 / CLOCKS_PER_SEC};
 }
 
-void percentiles(std::ostream& out, const std::vector<TlsHandshakeSample>& samples,
-                 double TlsHandshakeSample::*field) {
+double percentile(const std::vector<double>& sorted, double fraction) {
+    const double rank = (sorted.size() - 1) * fraction;
+    const auto low = static_cast<std::size_t>(rank);
+    const auto high = std::min(low + 1, sorted.size() - 1);
+    return sorted[low] + (rank - low) * (sorted[high] - sorted[low]);
+}
+
+double percentiles(std::ostream& out, const std::vector<TlsHandshakeSample>& samples,
+                   double TlsHandshakeSample::*field) {
     std::vector<double> values;
     values.reserve(samples.size());
     for (const auto& sample : samples) values.push_back(sample.*field);
     std::sort(values.begin(), values.end());
-    for (const double fraction : {0.50, 0.95, 0.99}) {
-        const double rank = (values.size() - 1) * fraction;
-        const auto low = static_cast<std::size_t>(rank);
-        const auto high = std::min(low + 1, values.size() - 1);
-        out << ',' << values[low] + (rank - low) * (values[high] - values[low]);
-    }
+    for (const double fraction : {0.50, 0.95, 0.99}) out << ',' << percentile(values, fraction);
+    return percentile(values, 0.50);
 }
 
 void write_round(std::ostream& out, const Options& options, Mode mode, unsigned concurrency,
@@ -212,8 +240,7 @@ void write_round(std::ostream& out, const Options& options, Mode mode, unsigned 
     if (result.tls.completed != options.connections || result.tls.samples.size() != result.tls.completed) {
         throw std::runtime_error("missing verified TLS handshake measurements");
     }
-    const auto policy = mode == Mode::native ? "none" : policy_name(
-        mode == Mode::fixed ? SchedulingPolicy::fixed_batch_gpu : SchedulingPolicy::sla_hybrid);
+    const auto policy = mode == Mode::native ? "none" : policy_name(scheduler_policy(mode));
     out << options.group << ',' << mode_name(mode) << ',' << policy << ',' << round << ','
         << result.tls.completed << ',' << concurrency << ',' << (mode == Mode::native ? 0 : options.batch) << ','
         << result.wall_us << ',' << result.tls.completed * 1e6 / result.wall_us;
@@ -227,8 +254,22 @@ void write_round(std::ostream& out, const Options& options, Mode mode, unsigned 
         << ",\"" << options.cpus << "\"," << result.tls.async_resumes << ',' << result.tls.idle_waits
         << ',' << result.tls.progress_cpu_ns / (1000.0 * result.tls.completed) << ',' << result.scheduler.cpu_requests
         << ',' << worker_count << ',' << (mode == Mode::native ? 0 : options.max_wait_us)
-        << ',' << (mode == Mode::native || mode == Mode::fixed ? 0 : options.planning_sla_us)
-        << ',' << result.process_cpu_us / result.tls.completed << '\n';
+        << ',' << (mode == Mode::native || mode == Mode::fixed || mode == Mode::raw_cupqc ? 0 : options.planning_sla_us)
+        << ',' << result.process_cpu_us / result.tls.completed;
+    if (options.rtt_ms) {
+        out << ',' << *options.rtt_ms;
+        const double median_server = percentiles(out, result.tls.samples, &TlsHandshakeSample::server_negotiation_us);
+        std::vector<double> shares;
+        shares.reserve(result.tls.samples.size());
+        for (const auto& sample : result.tls.samples) {
+            shares.push_back(100.0 * sample.server_negotiation_us / sample.wall_us);
+        }
+        std::sort(shares.begin(), shares.end());
+        out << ',' << percentile(shares, 0.50) << ',';
+        if (*options.rtt_ms != 0) out << 100.0 * median_server / (*options.rtt_ms * 1000.0);
+        percentiles(out, result.tls.samples, &TlsHandshakeSample::injected_link_us);
+    }
+    out << '\n';
 }
 
 }  // namespace
@@ -237,6 +278,7 @@ int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "Usage: taskset -c 0,2,4,6 bench_tls_handshake --group GROUP --model YAML [--cupqc-model YAML] "
+                         "[--system-stack | --rtt-ms 0|1|10] "
                          "[--output CSV] [--cpus 0,2,4,6] [--certs DIR] [--connections 512] [--concurrency 64,128,256] "
                          "[--rounds 5] [--batch 16] [--max-wait-us 250] [--planning-sla-us 5000]\n";
             return 0;
@@ -267,6 +309,8 @@ int main(int argc, char** argv) {
         GpuBackend gpu(GpuImplementation::cuda_v2, model.buckets(), false, group);
         std::optional<GpuBackend> cupqc;
         if (cupqc_model) cupqc.emplace(GpuImplementation::cupqc_async, model.buckets(), false, group);
+        std::optional<GpuBackend> raw;
+        if (options.system_stack) raw.emplace(GpuImplementation::cupqc_async, model.buckets(), false, group, true);
 
         std::ofstream file;
         if (!options.output.empty()) {
@@ -279,18 +323,30 @@ int main(int argc, char** argv) {
                "cert_verify_p50_us,cert_verify_p95_us,cert_verify_p99_us,"
                "negotiation_p50_us,negotiation_p95_us,negotiation_p99_us,"
                "provider_submissions,async_pauses,gpu_requests,gpu_batches,gpu_tail_batches,peak_gpu_in_flight,cpu_affinity,"
-               "async_resumes,idle_waits,scheduler_cpu_us_per_handshake,cpu_kem_requests,workers,max_wait_us,planning_sla_us,process_cpu_us_per_handshake\n";
+               "async_resumes,idle_waits,scheduler_cpu_us_per_handshake,cpu_kem_requests,workers,max_wait_us,planning_sla_us,process_cpu_us_per_handshake";
+        if (options.rtt_ms) {
+            out << ",rtt_ms,server_negotiation_p50_us,server_negotiation_p95_us,server_negotiation_p99_us,"
+                   "server_negotiation_share_p50_pct,server_negotiation_rtt_p50_pct,"
+                   "injected_link_p50_us,injected_link_p95_us,injected_link_p99_us";
+        }
+        out << '\n';
 
         const auto measure = [&](Mode mode, unsigned connections, unsigned concurrency) {
-            if (mode == Mode::native) return native_round(contexts, workers, connections, concurrency);
-            const auto policy = mode == Mode::fixed ? SchedulingPolicy::fixed_batch_gpu : SchedulingPolicy::sla_hybrid;
+            if (mode == Mode::native) {
+                return native_round(contexts, workers, connections, concurrency, std::chrono::milliseconds(options.rtt_ms.value_or(0)));
+            }
+            const auto policy = scheduler_policy(mode);
+            if (mode == Mode::raw_cupqc) {
+                return async_round(contexts, workers, *raw, *cupqc_model, group, options, connections, concurrency, policy);
+            }
             if (mode == Mode::sla_cupqc) {
                 return async_round(contexts, workers, *cupqc, *cupqc_model, group, options, connections, concurrency, policy);
             }
             return async_round(contexts, workers, gpu, model, group, options, connections, concurrency, policy);
         };
-        const auto modes = cupqc_model ? std::array{Mode::native, Mode::sla_cuda_v2, Mode::sla_cupqc}
-                                       : std::array{Mode::native, Mode::fixed, Mode::sla};
+        auto modes = cupqc_model ? std::vector{Mode::native, Mode::sla_cuda_v2, Mode::sla_cupqc}
+                                 : std::vector{Mode::native, Mode::fixed, Mode::sla};
+        if (options.system_stack) modes.insert(modes.begin() + 1, Mode::raw_cupqc);
         for (const auto concurrency : options.concurrency) {
             for (const auto mode : modes) measure(mode, concurrency, concurrency);
             for (unsigned round = 1; round <= options.rounds; ++round) {
