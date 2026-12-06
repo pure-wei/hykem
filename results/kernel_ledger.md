@@ -133,3 +133,19 @@ Base `3f072e2` plus V3 working tree. Source and configuration SHA-256 `6cf1cdb69
 - 系统栈收益使用同库对照。Group B 在 128 并发 TLS 中，裸 cuPQC 到 HyKEM+cuPQC 的成功吞吐从 7,307 升至 9,514 握手/s，p99 从 19.08 降至 12.87 ms。五轮配对吞吐加速为 1.260×（95% CI 1.130–1.382）。两路径的 GPU 卸载份额分别为 100% 和 23.8%，实测收益涵盖 CPU 回退、组批、Graph 和流水的组合。[TLS 对照](v8_sm89_system_tls.csv)
 - 相对纯 CPU，当前明确的收益区间之一是 Group A 的 Burst / 2 ms。HyKEM+cuPQC 的最高七轮达标发压由 24k/s 提升至 40k/s，成功吞吐由 23.53k/s 提升至 40.19k/s，p99 为 1.52 ms。相同组的 Steady / 5 ms 由纯 CPU 达到更高的 88k/s 档位，两条 HyKEM 路径达到 56k/s。[开放到达](v8_sm89_system_open_loop.csv)
 - 自研内核的独立收益是每请求全局工作区比 cuPQC 少 17.3%（ML-KEM-768）和 13.1%（ML-KEM-1024），并在 Group A/B 的 B=1–64 保持更短的孤立核区间。B=128 的三组孤立核由 cuPQC 领先，八流 Eager 对照中自研的同轮聚合吞吐比也均低于 1。论文将同库系统栈收益、内核资源收益和多流实测分别报告。[CUDA Event](v8_sm89_cupqc_events.csv) · [多流 CSV](v8_sm89_gpu_colocation.csv)
+
+## 2026-12-06 · RTX 5090 原生 sm_120 部署与门禁
+
+归档基线 `422d8fd`（README 所述 V8 归档提交），工作分支 `rtx5090-native-sm120`。目标机为 AutoDL 容器内 RTX 5090，`compute_cap 12.0`，驱动 580.76.05，CUDA 13.0.88，主机 gcc 11.4 与 CMake 3.22.1。本条目只覆盖 sm_120 原生构建、正确性门禁与计数器权限；三组七轮配对矩阵、dudect、开放到达与 TLS 待特权模式重启后补测。
+
+| 对照 | 证据 | 决策 |
+|---|---|---|
+| 归档只到 `sm_120` 静态审计 → 原生 sm_120 实机执行 | 45 个目标全部编译，`CMAKE_CUDA_ARCHITECTURES=120`。CUDA CTest **12/12** 通过，含 `gpu_mlkem_graph`、三组差分 `gpu_hybrid_overlap*`、`scheduler_and_pipeline` 与 `tls_handshake`。首次超出静态 PTX/SASS 范围，证明 V8 内核在 Blackwell 上可运行且结果正确。 [部署脚本](../scripts/setup_rtx5090.sh) | 保留原生 `sm_120` 构建，静态审计结论可升级为实测门禁通过 |
+| 四核固定 `0,2,4,6` → 96 核双路主机的物理核核对 | 208 逻辑核、2×52 核、每核 2 线程。逻辑 CPU 0–103 映射物理核 0–103，`0,2,4,6` 为同 socket 0 的四个不同物理核，兄弟线程分别为 104/106/108/110，`taskset` 掩码互不重叠。归档口径可直接沿用。 | 保留 `0,2,4,6`，但记录该集合只占单 socket，跨 socket 口径未覆盖 |
+| 依赖基线 `sm_89`（CUDA 12.8.1、cuPQC 0.6.0）→ 目标机 CUDA 13.0 | 固定 OpenSSL 4.1.0（源码 SHA-256 `50c17baf…cc2fd` 校验通过）与 liboqs 0.16.0 在 CUDA 13.0 工具链下重建成功。`CUPQC_ROOT` 为空时按 `HYKEM_HAVE_CUPQC=OFF` 构建，自研 `cuda_v2` 路径完整可用。cuPQC-PK 0.6.0 不支持 `sm_120`，Fig 5–6 的同库对照仍缺。 | 保留自研后端主线；cuPQC 对照标记为 `sm_120` 缺件 |
+| 归档 NCU 一律回退 Event → 目标机计数器权限可诊断 | `RmProfilingAdminOnly: 1`，宿主机仅对具备 `CAP_SYS_ADMIN` 的进程放行。容器 `CapEff=0xa80425fb` 不含该位，`ncu` 返回 `ERR_NVGPUCTRPERM`。容器内 `setcap cap_sys_admin+ep` 无效，宿主机未启用 capabilities 模式（`/proc/driver/nvidia/capabilities/` 不存在）；改模块参数需宿主机 root 重载，容器内不可达。 | 保留 Event 回退，启用特权模式后重跑 `--require-ncu` |
+| 套件未跑前的 GPU 路径连通性 | 单轮非配对探测（Group A、`cuda_v2`、B=1、四核）：`kernel_us` 中位 55.30 µs，`h2d` 5.50 µs，`d2h` 5.77 µs，`t_g_us` 66.57 µs。仅用于确认 Blackwell 上 Graph 回放与三阶段内核产出真实样本，不作为对照结论。 | 不作为证据引用，正式矩阵由套件重采 |
+
+- 仓库在目标机由 tarball 解压，原无 `.git`；已从 `https://github.com/pure-wei/hykem` 取回历史并对齐 `422d8fd`，本分支提交自该基线起算。
+- 目标机到 github.com 直连不可用（`git clone` 与 release 资产均超时/EOF）。可行路径是 AutoDL 学术加速 `/etc/network_turbo`，或 `codeload.github.com` 归档；pip 需从默认阿里云镜像切到清华镜像才能取得 CPython 3.12 的 `scipy`/`pandas`。以上均固化在 `scripts/setup_rtx5090.sh` 并以 `--check-only` 复验。
+- 待补：`--require-ncu` 真实计数器（需特权容器）、三组七轮配对、20×200k dudect、开放到达、完整 TLS、Fig 1–6、`v8_sm120_report.md`、`PAPER_SUMMARY_SM120.md`。
