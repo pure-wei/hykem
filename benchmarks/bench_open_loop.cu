@@ -1,4 +1,5 @@
 #include "hykem/scheduler.hpp"
+#include "hykem/reverse_split.hpp"
 
 #include <oqs/oqs.h>
 
@@ -28,7 +29,7 @@ struct Config {
     std::string affinity;
     std::vector<unsigned> rates, slas;
     SchedulerOptions scheduler{};
-    unsigned p256_two_core_2ms_gpu_reserve_us;
+    unsigned p256_two_core_2ms_gpu_reserve_us, reverse_min_gpu_batch, reverse_gpu_reserve_us;
     unsigned duration, rounds, seed, key_pool, burst_period, burst_on, sample_interval;
     double burst_peak, shift_low, shift_high_fraction, growth_limit, min_success, max_timeout;
 };
@@ -114,6 +115,8 @@ Config load_config(const std::string& path, Group group) {
     c.scheduler.max_wait_us = f.integer("max_wait_us");
     c.scheduler.fixed_batch = f.integer("fixed_batch");
     c.scheduler.min_gpu_batch = f.integer("min_gpu_batch");
+    c.reverse_min_gpu_batch = f.integer("reverse_min_gpu_batch", reverse_min_gpu_batch);
+    if (c.reverse_min_gpu_batch < 32) throw std::invalid_argument("reverse_min_gpu_batch must be at least 32");
     c.scheduler.cpu_batch = f.integer("cpu_batch");
     c.scheduler.cpu_quantum = f.integer("cpu_quantum");
     c.scheduler.max_queued = f.integer("max_queued");
@@ -121,6 +124,7 @@ Config load_config(const std::string& path, Group group) {
     c.scheduler.poll_us = f.integer("poll_us");
     c.scheduler.gpu_contention_weight = f.number("gpu_contention_weight");
     c.scheduler.gpu_reserve_us = f.integer("gpu_reserve_us", 1000);
+    c.reverse_gpu_reserve_us = f.integer("reverse_gpu_reserve_us", reverse_gpu_reserve_us);
     c.p256_two_core_2ms_gpu_reserve_us = f.integer("p256_two_core_2ms_gpu_reserve_us", c.scheduler.gpu_reserve_us);
     c.scheduler.planning_sla_us = f.integer("planning_sla_us", 0);
     const auto p256_planning_sla = f.integer("p256_planning_sla_us", c.scheduler.planning_sla_us);
@@ -200,9 +204,11 @@ struct Treatment {
     const char* name;
     const CostModel& cost;
     GpuImplementation implementation = GpuImplementation::cuda_v2;
+    bool reverse = false;
 };
 
-void run(CpuWorkers& workers, GpuBackend& gpu, const Treatment& treatment, Config const& cfg,
+void run(CpuWorkers& workers, GpuBackend& gpu, ReverseSplitBackend* reverse, const Treatment& treatment,
+         Config const& cfg,
          const std::vector<Bytes>& keys, const std::vector<Us>& trace,
          unsigned scenario, unsigned rate, unsigned sla, unsigned round,
          std::ostream& output, std::ostream* raw, bool record_group, bool record_affinity) {
@@ -211,14 +217,18 @@ void run(CpuWorkers& workers, GpuBackend& gpu, const Treatment& treatment, Confi
     auto opts = cfg.scheduler;
     opts.policy = treatment.policy;
     opts.p99_sla_us = sla;
+    if (treatment.reverse) {
+        opts.min_gpu_batch = cfg.reverse_min_gpu_batch;
+        opts.gpu_reserve_us = std::max(opts.gpu_reserve_us, cfg.reverse_gpu_reserve_us);
+    }
     if (opts.policy == SchedulingPolicy::raw_cupqc_fixed) opts.max_in_flight = 1;
     if (group == Group::p256_mlkem768 && workers.size() == 2 && sla == 2000 &&
         opts.policy == SchedulingPolicy::sla_hybrid) {
         opts.gpu_reserve_us = cfg.p256_two_core_2ms_gpu_reserve_us;
     }
     std::vector<Sample> samples(trace.size());
-    HybridScheduler scheduler(workers, opts.policy == SchedulingPolicy::cpu_avx2_mt ? nullptr : &gpu,
-                              treatment.cost, opts);
+    HybridScheduler scheduler(workers, opts.policy == SchedulingPolicy::cpu_avx2_mt || treatment.reverse ? nullptr : &gpu,
+                              treatment.cost, opts, treatment.reverse ? reverse : nullptr);
     std::size_t next = 0, complete = 0;
     const auto invalid_cpu = workers.background_cpu_ns();
     const auto cpu_start = current_thread_cpu_ns();
@@ -320,14 +330,14 @@ void run(CpuWorkers& workers, GpuBackend& gpu, const Treatment& treatment, Confi
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
-            std::cout << "Options: --config FILE --model FILE [--reuse-model FILE | --cupqc-model FILE] --output CSV --trace CSV\n"
+            std::cout << "Options: --config FILE --model FILE [--reuse-model FILE | --cupqc-model FILE | --reverse-model FILE] --output CSV --trace CSV\n"
                          "         --group X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024\n"
                          "         --core-budget 2|4|8 --scenario Steady|Burst|Load-Shift\n"
                          "         --system-stack (requires --cupqc-model and four cores, seven paired rounds)\n";
             return 0;
         }
         std::string config = HYKEM_OPEN_CONFIG, output_path, trace_path;
-        std::optional<std::string> model_path, reuse_path, cupqc_path;
+        std::optional<std::string> model_path, reuse_path, cupqc_path, reverse_path;
         std::optional<Group> selected_group;
         std::optional<unsigned> selected_scenario;
         bool system_stack = false;
@@ -343,6 +353,7 @@ int main(int argc, char** argv) {
             else if (arg=="--model") model_path=argv[i];
             else if (arg=="--reuse-model") reuse_path=argv[i];
             else if (arg=="--cupqc-model") cupqc_path=argv[i];
+            else if (arg=="--reverse-model") reverse_path=argv[i];
             else if (arg=="--group") selected_group=parse_group(argv[i]);
             else if (arg=="--output") output_path=argv[i];
             else if (arg=="--trace") trace_path=argv[i];
@@ -370,6 +381,16 @@ int main(int argc, char** argv) {
         const bool record_group = selected_group.has_value() || reuse_path.has_value() || cupqc_path.has_value();
         const auto cfg = load_config(config, group);
         const auto model = CostModel::load(model_path.value_or(HYKEM_COST_MODEL));
+        std::optional<CostModel> reverse_model;
+        if (reverse_path) {
+            if (group != Group::x25519_mlkem768 || reuse_path || cupqc_path || system_stack) {
+                throw std::invalid_argument("--reverse-model is exclusive to the Group A comparison");
+            }
+            reverse_model = CostModel::load(*reverse_path);
+            if (reverse_model->arch != model.arch || reverse_model->buckets() != model.buckets()) {
+                throw std::invalid_argument("reverse model must share the architecture and buckets");
+            }
+        }
         const auto buckets = model.buckets();
         std::optional<CostModel> reuse_model;
         if (reuse_path) {
@@ -391,6 +412,11 @@ int main(int argc, char** argv) {
         const auto sla_hybrid = SchedulingPolicy::sla_hybrid;
         const auto treatments = [&]() -> std::vector<Treatment> {
             const Treatment baseline{cpu, policy_name(cpu), model};
+            if (reverse_model) return {
+                baseline,
+                Treatment{sla_hybrid, "sla_hybrid", model},
+                Treatment{sla_hybrid, "reverse_split_sla", *reverse_model, GpuImplementation::cuda_v2, true},
+            };
             if (system_stack) return {
                 baseline,
                 Treatment{raw_fixed, policy_name(raw_fixed), *cupqc_model, GpuImplementation::cupqc_async},
@@ -439,6 +465,8 @@ int main(int argc, char** argv) {
         keys.reserve(cfg.key_pool);
         for (unsigned i=0; i<cfg.key_pool; ++i) keys.push_back(generate_client(group,Backend::liboqs).share);
         GpuBackend gpu(GpuImplementation::cuda_v2, buckets, false, group);
+        std::optional<ReverseSplitBackend> reverse;
+        if (reverse_model) reverse.emplace(buckets);
         std::optional<GpuBackend> cupqc, raw_cupqc;
         if (cupqc_model) cupqc.emplace(GpuImplementation::cupqc_async, buckets, false, group);
         if (system_stack) raw_cupqc.emplace(GpuImplementation::cupqc_async, buckets, false, group, true);
@@ -455,13 +483,13 @@ int main(int argc, char** argv) {
                   "gpu_offload_ratio,gpu_success_ratio,gpu_batches,peak_gpu_in_flight,peak_queue,late_backlog_growth,"
                   "stable,sustainable,submit_lag_p50_us,submit_lag_p99_us,submit_lag_max_us,queue_p99_us";
         if (record_group) output << ",group";
-        if (cupqc_model) output << ",cpu_affinity";
+        if (cupqc_model || reverse_model) output << ",cpu_affinity";
         output << '\n';
         if (trace_file.is_open()) {
             trace_file << "scenario,policy,target_rate,sla_us,round,sequence,planned_us,"
                           "accepted_us,submit_lag_us,dispatched_us,completed_us,status,gpu";
             if (record_group) trace_file << ",group";
-            if (cupqc_model) trace_file << ",cpu_affinity";
+            if (cupqc_model || reverse_model) trace_file << ",cpu_affinity";
             trace_file << '\n';
         }
         const auto round_count = system_stack ? 7u : cfg.rounds;
@@ -476,8 +504,8 @@ int main(int argc, char** argv) {
                             const auto& treatment = treatments[(i+round-1)%treatments.size()];
                             auto& backend = treatment.policy == raw_fixed ? *raw_cupqc :
                                 (treatment.implementation == GpuImplementation::cupqc_async ? *cupqc : gpu);
-                            run(workers,backend,treatment,cfg,keys,trace,scenario,rate,sla,round,output,
-                                trace_file.is_open() ? &trace_file : nullptr,record_group,cupqc_model.has_value());
+                            run(workers,backend,reverse ? &*reverse : nullptr,treatment,cfg,keys,trace,scenario,rate,sla,round,output,
+                                trace_file.is_open() ? &trace_file : nullptr,record_group,cupqc_model.has_value() || reverse_model.has_value());
                         }
                     }
                 }

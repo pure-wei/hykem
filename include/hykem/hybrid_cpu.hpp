@@ -60,7 +60,10 @@ EcdheKey ecdhe_keygen(Group group);
 SecretBytes ecdhe_derive(Group group, const EcdheKey& local, const Bytes& peer_public_key);
 
 ClientState generate_client(Group group, Backend backend);
-ServerResult respond(Group group, Backend backend, const Bytes& client_share, StageTimes* timing = nullptr);
+// TLS owns its key schedule and consumes only the raw hybrid secret.
+enum class HybridOutput { prototype_key, raw_secret };
+ServerResult respond(Group group, Backend backend, const Bytes& client_share, StageTimes* timing = nullptr,
+                     HybridOutput output = HybridOutput::prototype_key);
 ClientResult finish(Group group, Backend backend, ClientState client, const Bytes& server_share);
 
 }  // namespace hykem

@@ -1,3 +1,4 @@
+#include "hykem/reverse_split.hpp"
 #include "hykem/scheduler.hpp"
 #include "hykem/tls_bio.hpp"
 
@@ -23,7 +24,7 @@ constexpr auto deadline = 10s;
 
 
 struct Options {
-    std::string group, model, cupqc_model, output;
+    std::string group, model, cupqc_model, reverse_model, output;
     std::string certs = HYKEM_CERT_DIR;
     std::string cpus = "0,2,4,6";
     unsigned connections = 512;
@@ -34,6 +35,7 @@ struct Options {
     unsigned planning_sla_us = 5'000;
     std::optional<unsigned> rtt_ms;
     bool system_stack = false;
+    bool prototype_hkdf_control = false;
 };
 
 unsigned positive(const std::string& value) {
@@ -64,11 +66,16 @@ Options parse_options(int argc, char** argv) {
             options.system_stack = true;
             continue;
         }
+        if (flag == "--prototype-hkdf-control") {
+            options.prototype_hkdf_control = true;
+            continue;
+        }
         if (++i == argc) throw std::invalid_argument("missing value for " + flag);
         const std::string value = argv[i];
         if (flag == "--group") options.group = value;
         else if (flag == "--model") options.model = value;
         else if (flag == "--cupqc-model") options.cupqc_model = value;
+        else if (flag == "--reverse-model") options.reverse_model = value;
         else if (flag == "--output") options.output = value;
         else if (flag == "--certs") options.certs = value;
         else if (flag == "--cpus") options.cpus = value;
@@ -88,13 +95,21 @@ Options parse_options(int argc, char** argv) {
     if (options.group.empty() || options.model.empty() || options.max_wait_us > options.planning_sla_us) {
         throw std::invalid_argument("require --group and --model with hold time within the planning SLA");
     }
-    if ((options.system_stack && options.rtt_ms) ||
-        ((options.system_stack || options.rtt_ms) && options.cupqc_model.empty())) {
+    const bool reverse = !options.reverse_model.empty();
+    if (reverse && (options.group != "X25519MLKEM768" || !options.cupqc_model.empty() || options.system_stack)) {
+        throw std::invalid_argument("--reverse-model compares only Group A with cuda_v2 forward split");
+    }
+    if (options.prototype_hkdf_control && !reverse) {
+        throw std::invalid_argument("--prototype-hkdf-control requires --reverse-model");
+    }
+    if (!reverse && ((options.system_stack && options.rtt_ms) ||
+        ((options.system_stack || options.rtt_ms) && options.cupqc_model.empty()))) {
         throw std::invalid_argument("--system-stack and --rtt-ms are distinct comparisons requiring --cupqc-model");
     }
+    if (reverse && !options.rtt_ms) options.rtt_ms = 0;
     if (options.concurrency.empty()) {
-        options.concurrency = options.rtt_ms ? std::vector<unsigned>{128} : std::vector<unsigned>{64, 128};
-        if (options.cupqc_model.empty()) options.concurrency.push_back(256);
+        options.concurrency = options.rtt_ms && !reverse ? std::vector<unsigned>{128} : std::vector<unsigned>{64, 128};
+        if (options.cupqc_model.empty() && !reverse) options.concurrency.push_back(256);
     }
     for (const auto concurrency : options.concurrency) {
         if (concurrency < worker_count || concurrency > options.connections || options.batch > concurrency) {
@@ -149,7 +164,7 @@ std::uint64_t worker_cpu_ns(const CpuWorkers& workers) {
     return current_thread_cpu_ns() + workers.background_cpu_ns();
 }
 
-enum class Mode { native, fixed, sla, sla_cuda_v2, sla_cupqc, raw_cupqc };
+enum class Mode { native, fixed, sla, sla_cuda_v2, sla_cupqc, raw_cupqc, reverse, reverse_prototype };
 
 const char* mode_name(Mode mode) {
     switch (mode) {
@@ -159,6 +174,8 @@ const char* mode_name(Mode mode) {
         case Mode::sla_cuda_v2: return "hykem_async_tls_sla_cuda_v2";
         case Mode::sla_cupqc: return "hykem_async_tls_sla_cupqc";
         case Mode::raw_cupqc: return "raw_cupqc_tls";
+        case Mode::reverse: return "hykem_async_tls_reverse_split";
+        case Mode::reverse_prototype: return "hykem_async_tls_reverse_prototype_hkdf";
     }
     throw std::invalid_argument("unknown TLS measurement mode");
 }
@@ -180,23 +197,28 @@ Measurement native_round(const TlsBioContexts& contexts, CpuWorkers& workers,
     return {std::move(tls), {}, wall, cpu, (std::clock() - process_start) * 1e6 / CLOCKS_PER_SEC};
 }
 
-Measurement async_round(const TlsBioContexts& contexts, CpuWorkers& workers, GpuBackend& gpu,
+Measurement async_round(const TlsBioContexts& contexts, CpuWorkers& workers, GpuBackend* gpu,
                         const CostModel& model, Group group, const Options& options, unsigned connections,
-                        unsigned concurrency, SchedulingPolicy policy) {
+                        unsigned concurrency, Mode mode, ReverseSplitBackend* reverse = nullptr) {
+    const auto policy = scheduler_policy(mode);
     const bool raw = policy == SchedulingPolicy::raw_cupqc_fixed;
+    const bool prototype = options.reverse_model.empty() || mode == Mode::reverse_prototype;
     const SchedulerOptions settings{
-        policy, 10'000'000u, options.max_wait_us, options.batch, 4u, options.batch,
-        2u, concurrency, raw ? 1u : 2u, 10u, 0.20, true, raw ? 0u : options.planning_sla_us, 1'000u
+        policy, 10'000'000u, options.max_wait_us, options.batch, reverse ? reverse_min_gpu_batch : 4u, options.batch,
+        2u, concurrency, raw ? 1u : 2u, 10u, 0.20, true, raw ? 0u : options.planning_sla_us,
+        reverse ? reverse_gpu_reserve_us : 1'000u, false,
+        prototype ? HybridOutput::prototype_key : HybridOutput::raw_secret
     };
-    HybridScheduler scheduler(workers, &gpu, model, settings);
+    HybridScheduler scheduler(workers, gpu, model, settings, reverse);
     const auto process_start = std::clock();
     const auto cpu_start = worker_cpu_ns(workers);
     const auto start = Clock::now();
     auto tls = contexts.handshake_parallel(workers, connections, concurrency, deadline, true,
         [&](Bytes share, TlsKemCompletion completion) {
             scheduler.submit(group, std::move(share), SchedulerClock::now(),
-                [completion = std::move(completion)](ScheduledResult result) {
-                    if (result.status != CompletionStatus::success || !result.result) {
+                [completion = std::move(completion), prototype](ScheduledResult result) {
+                    if (result.status != CompletionStatus::success || !result.result ||
+                        (result.result->derived_key.size() != 0) != prototype) {
                         completion(std::nullopt);
                         return;
                     }
@@ -269,6 +291,9 @@ void write_round(std::ostream& out, const Options& options, Mode mode, unsigned 
         if (*options.rtt_ms != 0) out << 100.0 * median_server / (*options.rtt_ms * 1000.0);
         percentiles(out, result.tls.samples, &TlsHandshakeSample::injected_link_us);
     }
+    if (!options.reverse_model.empty()) {
+        out << ',' << 100.0 * result.scheduler.gpu_requests / result.tls.completed;
+    }
     out << '\n';
 }
 
@@ -278,7 +303,7 @@ int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "Usage: taskset -c 0,2,4,6 bench_tls_handshake --group GROUP --model YAML [--cupqc-model YAML] "
-                         "[--system-stack | --rtt-ms 0|1|10] "
+                         "[--reverse-model YAML [--prototype-hkdf-control]] [--system-stack | --rtt-ms 0|1|10] "
                          "[--output CSV] [--cpus 0,2,4,6] [--certs DIR] [--connections 512] [--concurrency 64,128,256] "
                          "[--rounds 5] [--batch 16] [--max-wait-us 250] [--planning-sla-us 5000]\n";
             return 0;
@@ -292,6 +317,13 @@ int main(int argc, char** argv) {
             cupqc_model = CostModel::load(options.cupqc_model);
             if (cupqc_model->arch != model.arch || cupqc_model->buckets() != model.buckets()) {
                 throw std::invalid_argument("--model and --cupqc-model must have the same architecture and buckets");
+            }
+        }
+        std::optional<CostModel> reverse_model;
+        if (!options.reverse_model.empty()) {
+            reverse_model = CostModel::load(options.reverse_model);
+            if (reverse_model->arch != model.arch || reverse_model->buckets() != model.buckets()) {
+                throw std::invalid_argument("--model and --reverse-model must have the same architecture and buckets");
             }
         }
         const auto cpus = check_affinity(options.cpus);
@@ -311,6 +343,8 @@ int main(int argc, char** argv) {
         if (cupqc_model) cupqc.emplace(GpuImplementation::cupqc_async, model.buckets(), false, group);
         std::optional<GpuBackend> raw;
         if (options.system_stack) raw.emplace(GpuImplementation::cupqc_async, model.buckets(), false, group, true);
+        std::optional<ReverseSplitBackend> reverse;
+        if (reverse_model) reverse.emplace(reverse_model->buckets());
 
         std::ofstream file;
         if (!options.output.empty()) {
@@ -329,24 +363,30 @@ int main(int argc, char** argv) {
                    "server_negotiation_share_p50_pct,server_negotiation_rtt_p50_pct,"
                    "injected_link_p50_us,injected_link_p95_us,injected_link_p99_us";
         }
+        if (reverse_model) out << ",gpu_share_pct";
         out << '\n';
 
         const auto measure = [&](Mode mode, unsigned connections, unsigned concurrency) {
             if (mode == Mode::native) {
                 return native_round(contexts, workers, connections, concurrency, std::chrono::milliseconds(options.rtt_ms.value_or(0)));
             }
-            const auto policy = scheduler_policy(mode);
             if (mode == Mode::raw_cupqc) {
-                return async_round(contexts, workers, *raw, *cupqc_model, group, options, connections, concurrency, policy);
+                return async_round(contexts, workers, &*raw, *cupqc_model, group, options, connections, concurrency, mode);
             }
             if (mode == Mode::sla_cupqc) {
-                return async_round(contexts, workers, *cupqc, *cupqc_model, group, options, connections, concurrency, policy);
+                return async_round(contexts, workers, &*cupqc, *cupqc_model, group, options, connections, concurrency, mode);
             }
-            return async_round(contexts, workers, gpu, model, group, options, connections, concurrency, policy);
+            if (mode == Mode::reverse || mode == Mode::reverse_prototype) {
+                return async_round(contexts, workers, nullptr, *reverse_model, group, options, connections,
+                                   concurrency, mode, &*reverse);
+            }
+            return async_round(contexts, workers, &gpu, model, group, options, connections, concurrency, mode);
         };
         auto modes = cupqc_model ? std::vector{Mode::native, Mode::sla_cuda_v2, Mode::sla_cupqc}
                                  : std::vector{Mode::native, Mode::fixed, Mode::sla};
         if (options.system_stack) modes.insert(modes.begin() + 1, Mode::raw_cupqc);
+        if (reverse_model) modes = {Mode::native, Mode::sla_cuda_v2, Mode::reverse};
+        if (options.prototype_hkdf_control) modes = {Mode::reverse, Mode::reverse_prototype};
         for (const auto concurrency : options.concurrency) {
             for (const auto mode : modes) measure(mode, concurrency, concurrency);
             for (unsigned round = 1; round <= options.rounds; ++round) {

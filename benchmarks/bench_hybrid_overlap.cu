@@ -1,6 +1,7 @@
 #include "bench_common.hpp"
 #include "hykem/gpu_backend.hpp"
 #include "hykem/cpu_workers.hpp"
+#include "hykem/reverse_split.hpp"
 
 #include <cuda_profiler_api.h>
 #include <oqs/oqs.h>
@@ -87,10 +88,22 @@ std::vector<int> cpu_affinity(const std::string& list) {
     return cpus;
 }
 
-enum class Path { cpu, sync, eager, graph };
+enum class Path { cpu, sync, eager, graph, reverse, reverse_parallel };
+bool reverse_path(Path path) { return path == Path::reverse || path == Path::reverse_parallel; }
 
 constexpr std::array paths{Path::cpu, Path::sync, Path::eager, Path::graph};
-constexpr std::array path_names{"cpu_avx2_mt", "gpu_sync", "gpu_overlap_eager", "gpu_overlap_graph"};
+constexpr std::array path_names{"cpu_avx2_mt", "gpu_sync", "gpu_overlap_eager", "gpu_overlap_graph",
+                                "reverse_split_graph", "reverse_parallel_hkdf"};
+constexpr const char* cpu_implementation(Group group) {
+#ifdef OQS_ENABLE_KEM_ml_kem_768_x86_64
+    if (group != Group::p384_mlkem1024) return "liboqs_avx2";
+#endif
+#ifdef OQS_ENABLE_KEM_ml_kem_1024_x86_64
+    if (group == Group::p384_mlkem1024) return "liboqs_avx2";
+#endif
+    (void)group;
+    return "liboqs_scalar";
+}
 
 GpuImplementation parse_backend(const std::string& name) {
     for (const auto implementation : {GpuImplementation::cuda_baseline, GpuImplementation::cupqc_async,
@@ -113,7 +126,9 @@ struct Options {
     GpuImplementation implementation = GpuImplementation::cuda_baseline;
     std::optional<GpuImplementation> compare;
     bool diagnose = false, profile = false, verify = false, graph_only = false, compare_events = false;
-    bool workspace_comparison = false;
+    bool workspace_comparison = false, cpu_only = false, reverse_split = false, reverse_events = false;
+    std::optional<ReverseLayout> reverse_layout;
+    bool compare_hkdf = false;
 };
 
 Options options(int argc, char** argv) {
@@ -126,6 +141,10 @@ Options options(int argc, char** argv) {
         else if (flag == "--profile") result.profile = true;
         else if (flag == "--verify") result.verify = true;
         else if (flag == "--graph-only") result.graph_only = true;
+        else if (flag == "--cpu-only") result.cpu_only = true;
+        else if (flag == "--reverse-split") result.reverse_split = true;
+        else if (flag == "--reverse-events") result.reverse_events = true;
+        else if (flag == "--compare-reverse-hkdf") result.compare_hkdf = true;
         else if (flag == "--compare-events") result.compare_events = true;
         else if (flag == "--workspace-comparison") {
             result.compare_events = true;
@@ -137,6 +156,11 @@ Options options(int argc, char** argv) {
             if (flag == "--config") result.config = value;
             else if (flag == "--output") result.output = value;
             else if (flag == "--workers-config") result.workers_config = value;
+            else if (flag == "--reverse-layout") {
+                if (value == "packed") result.reverse_layout = ReverseLayout::packed;
+                else if (value == "spread") result.reverse_layout = ReverseLayout::spread;
+                else throw std::invalid_argument("unknown reverse X25519 layout");
+            }
             else if (flag == "--batch") result.batch = positive(value);
             else if (flag == "--group") result.group = parse_group(value);
             else if (flag == "--backend") backend = parse_backend(value);
@@ -161,21 +185,35 @@ Options options(int argc, char** argv) {
                                           result.compare != GpuImplementation::cupqc_async))) {
         throw std::invalid_argument("incompatible profiling or comparison options");
     }
-    if (!result.profile && !result.diagnose && !result.compare_events) {
-#ifndef OQS_ENABLE_KEM_ml_kem_768_x86_64
-        if (result.group != Group::p384_mlkem1024) {
-            throw std::runtime_error("liboqs ML-KEM-768 x86_64 routine unavailable");
-        }
-#endif
-#ifndef OQS_ENABLE_KEM_ml_kem_1024_x86_64
-        if (result.group == Group::p384_mlkem1024) {
-            throw std::runtime_error("liboqs ML-KEM-1024 x86_64 routine unavailable");
-        }
-#endif
+    if ((result.cpu_only || result.reverse_split) &&
+        (result.graph_only || (result.verify && result.cpu_only) || result.compare || result.profile || result.diagnose ||
+         result.compare_events || result.phase_events || (result.cpu_only && result.reverse_split))) {
+        throw std::invalid_argument("incompatible closed comparison options");
+    }
+    if ((result.compare_hkdf && (!result.reverse_split || result.verify ||
+                                 (result.batch && *result.batch != 64 && *result.batch != 128))) ||
+        (result.reverse_layout && !result.reverse_split) ||
+        (result.reverse_events && (result.group != Group::x25519_mlkem768 || result.cpu_only ||
+                                  result.reverse_split || result.verify || result.diagnose ||
+                                  result.profile || result.graph_only || result.compare || result.compare_events ||
+                                  result.phase_events))) {
+        throw std::invalid_argument("incompatible reverse X25519 measurement options");
+    }
+    if (result.reverse_split && (result.group != Group::x25519_mlkem768 ||
+                                 result.implementation != GpuImplementation::cuda_v2)) {
+        throw std::invalid_argument("--reverse-split requires Group A and --backend cuda_v2");
+    }
+    if (!result.verify && !result.profile && !result.diagnose && !result.compare_events && !result.reverse_events &&
+        std::string_view(cpu_implementation(result.group)) == "liboqs_avx2") {
         if (!OQS_CPU_has_extension(OQS_CPU_EXT_AVX2) || !OQS_CPU_has_extension(OQS_CPU_EXT_BMI2) ||
             !OQS_CPU_has_extension(OQS_CPU_EXT_POPCNT)) {
             throw std::runtime_error("CPU lacks AVX2/BMI2/POPCNT for the liboqs CPU baseline");
         }
+    }
+    if (!result.verify && !result.cpu_only && !result.profile && !result.diagnose && !result.compare_events &&
+        !result.reverse_events &&
+        std::string_view(cpu_implementation(result.group)) != "liboqs_avx2") {
+        throw std::invalid_argument("use --cpu-only for the scalar liboqs build");
     }
     return result;
 }
@@ -193,16 +231,16 @@ struct Timing {
     double wall = 0, pre = 0, x = 0, cpu_kem = 0, g = 0, h2d = 0, kernel = 0, d2h = 0;
     double kdf = 0, post = 0, submit = 0, wait = 0, cleanse = 0;
     double validation = 0, pack = 0, reuse_wait = 0, clean_fence = 0;
+    double cpu_kem_wall = 0, cpu_kem_dispatch = 0, finalize_wall = 0;
     std::array<double, 4> stages{};
     double x_service = 0, x_dispatch = 0, kernel_outer = 0, graph_front = 0, graph_tail = 0;
 };
 
 double us(std::uint64_t ns) { return static_cast<double>(ns) / 1000; }
 
-Timing run_batch(Path path, CpuWorkers& workers, GpuBackend& gpu, std::uint64_t id,
+Timing run_batch(Path path, CpuWorkers& workers, GpuBackend* backend, Group group, std::uint64_t id,
                  const Bytes* shares, unsigned count, GpuImplementation implementation,
                  std::vector<ServerResult>* verified = nullptr) {
-    const auto group = gpu.group();
     const Timer wall;
     Timing timing;
     if (verified != nullptr) verified->resize(count);
@@ -232,6 +270,7 @@ Timing run_batch(Path path, CpuWorkers& workers, GpuBackend& gpu, std::uint64_t 
         return timing;
     }
 
+    auto& gpu = *backend;
     struct Item {
         ShareParts peer;
         Bytes server_ec;
@@ -344,6 +383,79 @@ Timing run_batch(Path path, CpuWorkers& workers, GpuBackend& gpu, std::uint64_t 
     return timing;
 }
 
+Timing run_reverse(CpuWorkers& workers, ReverseSplitBackend& gpu, std::uint64_t id,
+                   const Bytes* shares, unsigned count, bool parallel, std::vector<ServerResult>* verified = nullptr) {
+    if (verified) verified->resize(count);
+    constexpr auto group = Group::x25519_mlkem768;
+    const Timer wall;
+    Timing timing;
+    {
+        X25519BatchOutput x(count);
+        std::vector<KemEncapsulation> kem(count);
+        std::vector<double> kem_samples(count);
+        Bytes peers(count * x25519_bytes);
+        for (unsigned i = 0; i < count; ++i) {
+            if (shares[i].size() != spec(group).client_share_bytes) {
+                throw std::invalid_argument("wrong Group A client share length");
+            }
+            std::copy_n(shares[i].data() + mlkem768_ek_bytes, x25519_bytes, peers.data() + i * x25519_bytes);
+        }
+        timing.pre = us(wall.elapsed_ns());
+        const Timer submit;
+        const auto token = gpu.submit(id, peers);
+        timing.submit = us(submit.elapsed_ns());
+        const Timer kem_clock;
+        try {
+            workers.run(count, [&](std::size_t i) {
+                const Timer stage;
+                const auto& share = shares[i];
+                // The CPU backend validates the modulus and generates fresh coins.
+                kem[i] = kem_encaps(group, Backend::liboqs, Bytes(share.begin(), share.begin() + mlkem768_ek_bytes));
+                kem_samples[i] = us(stage.elapsed_ns());
+            });
+        } catch (...) {
+            gpu.drain();
+            throw;
+        }
+        timing.cpu_kem_wall = us(kem_clock.elapsed_ns());
+        for (const auto sample : kem_samples) timing.cpu_kem += sample / workers.parallelism(count);
+        timing.cpu_kem_dispatch = timing.cpu_kem_wall - timing.cpu_kem;
+        const Timer wait;
+        const auto dev = gpu.wait(token, x);
+        timing.wait = us(wait.elapsed_ns());
+        timing.h2d = dev.h2d_us;
+        timing.kernel = dev.launch_us;
+        timing.d2h = dev.d2h_us;
+        timing.g = dev.wall_us;
+        timing.cleanse = dev.cleanse_us;
+        const Timer finalize;
+        const auto finish_item = [&](std::size_t i) {
+            if (!x.accepted(i)) throw std::invalid_argument("low-order X25519 input");
+            const Timer kdf;
+            SecretBytes secret(x25519_bytes);
+            std::copy_n(x.secrets.data() + i * x25519_bytes, x25519_bytes, secret.data());
+            auto shared = combine_shared_secret(group, secret, kem[i].shared_secret);
+            auto derived = derive_hybrid_key(shared);
+            kem_samples[i] = us(kdf.elapsed_ns());
+            const auto first = x.public_keys.begin() + i * x25519_bytes;
+            auto encoded = encode_share(group, ShareRole::server, Bytes(first, first + x25519_bytes), kem[i].ciphertext);
+            if (verified) (*verified)[i] = {std::move(encoded), std::move(shared), std::move(derived)};
+        };
+        if (parallel) workers.run(count, finish_item);
+        else for (unsigned i = 0; i < count; ++i) finish_item(i);
+        timing.finalize_wall = us(finalize.elapsed_ns());
+        const auto final_workers = parallel ? workers.parallelism(count) : 1;
+        for (const auto sample : kem_samples) timing.kdf += sample / final_workers;
+        timing.post = timing.finalize_wall - timing.kdf + timing.cleanse;
+    }
+    const Timer fence;
+    gpu.drain();
+    timing.clean_fence = us(fence.elapsed_ns());
+    timing.post += timing.clean_fence;
+    timing.wall = us(wall.elapsed_ns());
+    return timing;
+}
+
 double quantile(const std::vector<double>& sorted, double probability) {
     const auto rank = (sorted.size() - 1) * probability;
     const auto lo = static_cast<std::size_t>(rank);
@@ -353,7 +465,7 @@ double quantile(const std::vector<double>& sorted, double probability) {
 
 void summarize(std::ostream& out, Group group, Path path, GpuImplementation implementation, unsigned batch,
                unsigned round, unsigned order, const std::string& cpus, double round_wall,
-               const std::vector<Timing>& samples) {
+               const std::vector<Timing>& samples, ReverseLayout reverse_layout = ReverseLayout::packed) {
     const auto mean = [&](double Timing::*field) {
         double sum = 0;
         for (const auto& t : samples) sum += t.*field;
@@ -367,8 +479,11 @@ void summarize(std::ostream& out, Group group, Path path, GpuImplementation impl
     std::vector<double> latencies;
     for (const auto& t : samples) latencies.push_back(t.wall);
     std::sort(latencies.begin(), latencies.end());
-    out << spec(group).name << ',' << path_names[static_cast<unsigned>(path)] << ','
-        << (path == Path::cpu ? "liboqs_avx2" : gpu_implementation_name(implementation))
+    const bool scalar = path == Path::cpu && std::string_view(cpu_implementation(group)) == "liboqs_scalar";
+    out << spec(group).name << ',' << (scalar ? "cpu_scalar_mt" : path_names[static_cast<unsigned>(path)]) << ','
+        << (path == Path::cpu ? cpu_implementation(group) :
+            (reverse_path(path) ? (reverse_layout == ReverseLayout::spread ? "x25519_ladder4_spread" : "x25519_ladder4_fast")
+                                : gpu_implementation_name(implementation)))
         << ',' << batch << ",\"" << cpus << "\"," << round << ',' << order << ',' << samples.size() << ','
         << round_wall << ',' << mean(&Timing::wall)
         << ',' << quantile(latencies, .50) << ',' << quantile(latencies, .95) << ',' << quantile(latencies, .99)
@@ -381,30 +496,49 @@ void summarize(std::ostream& out, Group group, Path path, GpuImplementation impl
         << ',' << mean(&Timing::clean_fence) << ',' << mean(&Timing::x_service)
         << ',' << mean(&Timing::x_dispatch) << ',' << mean(&Timing::kernel_outer)
         << ',' << mean(&Timing::graph_front) << ',' << mean(&Timing::graph_tail)
-        << ',' << stage(0) << ',' << stage(1) << ',' << stage(2) << ',' << stage(3) << '\n';
+        << ',' << stage(0) << ',' << stage(1) << ',' << stage(2) << ',' << stage(3)
+        << ',' << mean(&Timing::cpu_kem_wall) << ',' << mean(&Timing::cpu_kem_dispatch)
+        << ',' << mean(&Timing::finalize_wall) << '\n';
 }
 
 void measure(const Options& opts, const Config& config, CpuWorkers& workers, std::ostream& out) {
-    GpuBackend base(opts.implementation, config.buckets, opts.phase_events, opts.group);
+    std::optional<GpuBackend> base;
+    if (!opts.cpu_only && !opts.compare_hkdf) base.emplace(opts.implementation, config.buckets, opts.phase_events, opts.group);
+    std::optional<ReverseSplitBackend> reverse;
+    const auto reverse_layout = opts.reverse_layout.value_or(ReverseLayout::packed);
+    if (opts.reverse_split) {
+        reverse.emplace(config.buckets, reverse_layout);
+    }
     std::unique_ptr<GpuBackend> candidate;
     if (opts.compare) candidate = std::make_unique<GpuBackend>(*opts.compare, config.buckets, false, opts.group);
     struct Route { Path path; GpuImplementation implementation; GpuBackend* backend; };
     std::vector<Route> routes;
     for (const auto path : paths) {
-        if (opts.graph_only && path != Path::cpu && path != Path::graph) continue;
-        routes.push_back({path, opts.implementation, &base});
+        if (opts.compare_hkdf) break;
+        if (opts.cpu_only && path != Path::cpu) continue;
+        if ((opts.graph_only || opts.reverse_split) && path != Path::cpu && path != Path::graph) continue;
+        routes.push_back({path, opts.implementation, base ? &*base : nullptr});
         if (candidate && path != Path::cpu) routes.push_back({path, *opts.compare, candidate.get()});
     }
+    if (reverse) routes.push_back({Path::reverse, opts.implementation, nullptr});
+    if (opts.compare_hkdf) routes.push_back({Path::reverse_parallel, opts.implementation, nullptr});
+    const auto execute = [&](const Route& route, std::uint64_t id, const Bytes* input, unsigned batch) {
+        if (reverse_path(route.path)) {
+            return run_reverse(workers, *reverse, id, input, batch, route.path == Path::reverse_parallel);
+        }
+        return run_batch(route.path, workers, route.backend, opts.group, id, input, batch, route.implementation);
+    };
     out << "group,path,implementation,batch,cpu_affinity,round,order,batches,round_wall_us,wall_mean_us,"
            "p50_us,p95_us,p99_us,requests_per_s,t_pre_us,t_x_us,t_cpu_kem_us,t_g_us,h2d_us,"
-           "kernel_us,d2h_us,t_k_us,t_post_us,gpu_submit_us,gpu_wait_us,cleanse_us,validation_us,layout_pack_us,reuse_wait_us,clean_fence_us,x_service_us,x_dispatch_us,kernel_outer_us,graph_front_us,graph_tail_us,hash_us,matrix_gen_us,noise_us,ntt_fused_us\n";
+           "kernel_us,d2h_us,t_k_us,t_post_us,gpu_submit_us,gpu_wait_us,cleanse_us,validation_us,layout_pack_us,reuse_wait_us,clean_fence_us,x_service_us,x_dispatch_us,kernel_outer_us,graph_front_us,graph_tail_us,hash_us,matrix_gen_us,noise_us,ntt_fused_us,cpu_kem_wall_us,cpu_kem_dispatch_us,finalize_wall_us\n";
     std::uint64_t id = 0;
     for (const auto batch : config.buckets) {
         if (opts.batch && batch != *opts.batch) continue;
+        if (opts.compare_hkdf && batch != 64 && batch != 128) continue;
         const auto warm = make_shares(opts.group, batch * config.warmup);
         for (const auto& route : routes) {
             for (unsigned b = 0; b < config.warmup; ++b) {
-                run_batch(route.path, workers, *route.backend, ++id, warm.data() + b * batch, batch, route.implementation);
+                execute(route, ++id, warm.data() + b * batch, batch);
             }
         }
         for (unsigned round = 1; round <= config.rounds; ++round) {
@@ -412,7 +546,7 @@ void measure(const Options& opts, const Config& config, CpuWorkers& workers, std
             // Rotate the graph-only comparison so each route runs in every
             // position. Retain the established reverse order for the full matrix.
             if (round > 1) {
-                if (opts.graph_only) std::rotate(routes.begin(), routes.begin() + 1, routes.end());
+                if (opts.graph_only || opts.reverse_split) std::rotate(routes.begin(), routes.begin() + 1, routes.end());
                 else std::reverse(routes.begin(), routes.end());
             }
             unsigned order = 0;
@@ -420,18 +554,80 @@ void measure(const Options& opts, const Config& config, CpuWorkers& workers, std
                 std::vector<Timing> samples(config.batches);
                 const Timer timer;
                 for (unsigned b = 0; b < config.batches; ++b) {
-                    samples[b] = run_batch(route.path, workers, *route.backend, ++id,
-                                           input.data() + b * batch, batch, route.implementation);
+                    samples[b] = execute(route, ++id, input.data() + b * batch, batch);
                 }
                 const auto elapsed = us(timer.elapsed_ns());
                 summarize(out, opts.group, route.path, route.implementation, batch, round, ++order,
-                          config.cpus, elapsed, samples);
+                          config.cpus, elapsed, samples, reverse_layout);
+            }
+        }
+    }
+}
+
+void reverse_events(const Options& opts, const Config& config, std::ostream& out) {
+    ReverseSplitBackend packed(config.buckets, ReverseLayout::packed), spread(config.buckets, ReverseLayout::spread);
+    const std::array<ReverseSplitBackend*, 2> backends{&packed, &spread};
+    const std::array<const char*, 2> names{"packed", "spread"};
+    std::uint64_t id = 0;
+    out << "batch,layout,round,repetition,order,kernel_us,t_g_us,h2d_us,d2h_us,cpu_affinity\n";
+    for (const unsigned batch : {16u, 32u, 64u, 128u}) {
+        if (opts.batch && batch != *opts.batch) continue;
+        auto shares = make_shares(Group::x25519_mlkem768, batch);
+        Bytes peers(batch * x25519_bytes);
+        for (unsigned i = 0; i < batch; ++i) {
+            std::copy_n(shares[i].data() + mlkem768_ek_bytes, x25519_bytes, peers.data() + i * x25519_bytes);
+        }
+        X25519BatchOutput output(batch);
+        const auto run = [&](unsigned index) {
+            auto& gpu = *backends[index];
+            const auto token = gpu.submit(++id, peers);
+            auto times = gpu.wait(token, output);
+            gpu.drain();
+            return times;
+        };
+        for (unsigned warm = 0; warm < config.warmup; ++warm) {
+            run(0);
+            run(1);
+        }
+        for (unsigned round = 1; round <= config.rounds; ++round) {
+            for (unsigned i = 0; i < config.batches; ++i) {
+                for (unsigned pos = 0; pos < backends.size(); ++pos) {
+                    const auto index = (round + i + pos) % backends.size();
+                    const auto time = run(index);
+                    out << batch << ',' << names[index] << ',' << round << ',' << i + 1 << ',' << pos + 1 << ','
+                        << time.launch_us << ',' << time.wall_us << ',' << time.h2d_us << ',' << time.d2h_us
+                        << ",\"" << config.cpus << "\"\n";
+                }
             }
         }
     }
 }
 
 void verify(const Options& opts, const Config& config, CpuWorkers& workers) {
+    if (opts.reverse_split) {
+        ReverseSplitBackend reverse(config.buckets, opts.reverse_layout.value_or(ReverseLayout::packed));
+        constexpr std::array<std::pair<unsigned, bool>, 9> cases{{
+            {1, false}, {3, false}, {16, false}, {17, false}, {64, false},
+            {65, false}, {128, false}, {64, true}, {128, true}
+        }};
+        for (const auto& [batch, parallel] : cases) {
+            std::vector<ClientState> clients;
+            Shares shares;
+            for (unsigned i = 0; i < batch; ++i) {
+                clients.push_back(generate_client(opts.group, Backend::openssl));
+                shares.push_back(clients.back().share);
+            }
+            std::vector<ServerResult> server;
+            run_reverse(workers, reverse, batch, shares.data(), batch, parallel, &server);
+            for (unsigned i = 0; i < batch; ++i) {
+                const auto client = finish(opts.group, Backend::openssl, std::move(clients[i]), server[i].share);
+                if (!(client.shared_secret == server[i].shared_secret) || !(client.derived_key == server[i].derived_key)) {
+                    throw std::runtime_error("reverse split closed path disagrees with OpenSSL client");
+                }
+            }
+        }
+        return;
+    }
     GpuBackend gpu(opts.implementation, config.buckets, false, opts.group);
     for (const auto path : paths) {
         for (const unsigned batch : {1u, 17u, 128u}) {
@@ -442,7 +638,7 @@ void verify(const Options& opts, const Config& config, CpuWorkers& workers) {
                 clients.push_back(generate_client(opts.group, Backend::liboqs));
                 shares.push_back(clients.back().share);
             }
-            run_batch(path, workers, gpu, static_cast<unsigned>(path), shares.data(), batch, opts.implementation, &server);
+            run_batch(path, workers, &gpu, opts.group, static_cast<unsigned>(path), shares.data(), batch, opts.implementation, &server);
             for (unsigned i = 0; i < batch; ++i) {
                 const auto client = finish(opts.group, Backend::liboqs, std::move(clients[i]), server[i].share);
                 if (!(client.shared_secret == server[i].shared_secret) || !(client.derived_key == server[i].derived_key)) {
@@ -561,6 +757,7 @@ int main(int argc, char** argv) {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "Options: --config FILE --output CSV --batch N --backend cuda_baseline|cuda_v2|cupqc_async "
                          "--compare BACKEND --verify --diagnose --profile --phase-events --workers-config FILE\n"
+                         "         --cpu-only --reverse-split [--reverse-layout packed|spread] --reverse-events --compare-reverse-hkdf\n"
                          "         --graph-only (closed CPU/Graph routes) --compare-events (isolated GPU Graph pair)\n"
                          "         --workspace-comparison (isolated cuda_v2 / V7 layout / cuPQC across seven rounds)\n"
                          "         --group X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024\n";
@@ -579,7 +776,8 @@ int main(int argc, char** argv) {
             if (!file) throw std::runtime_error("cannot open output CSV");
         }
         auto& out = opts.output.empty() ? std::cout : file;
-        if (opts.compare_events) compare_events(opts, config, out);
+        if (opts.reverse_events) reverse_events(opts, config, out);
+        else if (opts.compare_events) compare_events(opts, config, out);
         else if (opts.diagnose || opts.profile) diagnose(opts, config, out);
         else {
             std::ifstream work_config(opts.workers_config);
