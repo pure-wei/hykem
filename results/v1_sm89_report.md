@@ -70,3 +70,7 @@
 ## 后续证据 · 2026-12-12 · CPU 基线补测
 
 反向拆分支线追加了同机的 liboqs 标量对照。B=128 的 ML-KEM 服务阶段为标量 846.8 µs、AVX2 200.4 µs，X25519 服务时间占比从 55.7% 升到 81.3%。V1 的冻结矩阵和原始基线沿用本报告。 [反向拆分二期报告](exp_reverse_split/report_sm89.md#二期实测--2026-12-12)
+
+## 后续证据 · 2026-12-12 · Group A 反向拆分三期 TLS
+
+V1 的协商闭合计时与完整 TLS 握手各自归档。三期固定四核，对 Group A 的 64/128 并发与 0/1 ms 模拟 RTT 完成原生、正向、反向三方配对，反向四档均走 CPU。协议各层与协商流水线的相对耗时见三期表。 [三期报告](exp_reverse_split/report_tls_sm89.md) · [正式逐轮 CSV](exp_reverse_split/tier4_v3_tls_handshake.csv)

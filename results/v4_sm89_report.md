@@ -159,3 +159,7 @@ python3 scripts/run_arch_suite.py --arch sm_120 --cpus 0,2,4,6 --cuda-architectu
 ## 后续证据 · 2026-12-12 · 三组横向结果的适用范围
 
 反向拆分二期的范围为 Group A，闭合、开放到达和字节级差分均保持该组协议口径。这里的 Group B/C 与 TLS 迁移保持原始测次。 [反向拆分二期报告](exp_reverse_split/report_sm89.md#二期实测--2026-12-12)
+
+## 后续证据 · 2026-12-12 · Group A 反向拆分三期 TLS
+
+Group A 的服务端异步 Provider 已可通过反向调度器执行 CPU ML-KEM 与 GPU X25519。该接口交给 OpenSSL 的是 RFC 10024 原始共享秘密与服务端份额，由 OpenSSL 完成 TLS key schedule。新增 64/128 路完整握手通过证书与主机名、协商组、双方 exporter 和双向应用记录校验。 [三期报告](exp_reverse_split/report_tls_sm89.md) · [16/16 CTest 与 20 轮 TLS 日志](exp_reverse_split/tier4_v3_tls_ctest.log)

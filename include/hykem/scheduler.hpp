@@ -45,6 +45,7 @@ struct SchedulerOptions {
     unsigned planning_sla_us = 0;
     unsigned gpu_reserve_us = 0;
     bool allow_late_ready_gpu_batch = false;
+    HybridOutput output = HybridOutput::prototype_key;
 };
 
 // Evaluate the production SLA cost policy on public state. The caller passes

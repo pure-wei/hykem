@@ -298,7 +298,8 @@ struct HybridScheduler::State {
 
     void post(const std::shared_ptr<Flight>& flight, bool offloaded) {
         const auto count = static_cast<unsigned>(flight->jobs.size());
-        const auto execute = [flight, offloaded, reverse = reverse != nullptr, signal = signal](unsigned first, unsigned last) {
+        const auto execute = [flight, offloaded, reverse = reverse != nullptr,
+                              signal = signal, output = cfg.output](unsigned first, unsigned last) {
             for (auto i = first; i < last; ++i) {
                 auto& job = *flight->jobs[i];
                 try {
@@ -313,7 +314,7 @@ struct HybridScheduler::State {
                         job.ecdhe_secret = ecdhe_derive(job.group, local, peer);
                         job.ecdhe_public = std::move(local.public_key);
                     } else {
-                        job.result = respond(job.group, Backend::liboqs, job.share);
+                        job.result = respond(job.group, Backend::liboqs, job.share, nullptr, output);
                     }
                 } catch (...) {
                     job.ecdhe_secret = SecretBytes();
@@ -399,7 +400,7 @@ struct HybridScheduler::State {
             const auto* first = output.ciphertexts.data() + i * ct_bytes;
             try {
                 auto combined = combine_shared_secret(job.group, job.ecdhe_secret, kem);
-                auto derived = derive_hybrid_key(combined);
+                auto derived = cfg.output == HybridOutput::prototype_key ? derive_hybrid_key(combined) : SecretBytes();
                 auto encoded = encode_share(job.group, ShareRole::server, job.ecdhe_public,
                                             Bytes(first, first + ct_bytes));
                 job.result = ServerResult{std::move(encoded), std::move(combined), std::move(derived)};
@@ -418,7 +419,7 @@ struct HybridScheduler::State {
                 SecretBytes ec(x25519_bytes);
                 std::memcpy(ec.data(), output.secrets.data() + i * x25519_bytes, x25519_bytes);
                 auto combined = combine_shared_secret(job.group, ec, job.kem->shared_secret);
-                auto derived = derive_hybrid_key(combined);
+                auto derived = cfg.output == HybridOutput::prototype_key ? derive_hybrid_key(combined) : SecretBytes();
                 const auto* pub = output.public_keys.data() + i * x25519_bytes;
                 auto encoded = encode_share(job.group, ShareRole::server, Bytes(pub, pub + x25519_bytes),
                                             job.kem->ciphertext);

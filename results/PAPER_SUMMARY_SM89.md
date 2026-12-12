@@ -156,3 +156,5 @@ V6 两核的 Steady / 1、2、5 ms，CPU/SLA 成功吞吐依次为 25.29/25.28�
 | Full-Offload I / II | `6972ac5` / `9b20f74` | [一期](https://github.com/pure-wei/hykem/blob/6972ac5/results/exp_full_gpu_sm89_report.md) · [二期](https://github.com/pure-wei/hykem/blob/9b20f742f550fc087abb6ef5f29cd63fa24241de/results/exp_full_gpu_v2_sm89_report.md) |
 
 [开发日志与保留/回退决定](kernel_ledger.md)
+
+三期完成同机、同四核的 Group A 三方 TLS 配对，覆盖 64/128 并发和 0/1 ms 模拟 RTT。GPU 正确性跑通双槽，128 并发时两槽各完成 64 条握手，完整 CTest 16/16，新增测试 20/20。正式反向四档 GPU 份额均为 0.0%，128 并发相对原生的吞吐比为 1.013× [0.969, 1.044]（0 ms）及 1.000× [0.924, 1.016]（1 ms）。保留二期 2.470× 作为协商闭合批证据。三期的完整握手结论适用于本次 CPU 回退与正向对照。 [三期报告](exp_reverse_split/report_tls_sm89.md) · [正式逐轮 CSV](exp_reverse_split/tier4_v3_tls_handshake.csv) · [16/16 CTest 与 20 轮 TLS 日志](exp_reverse_split/tier4_v3_tls_ctest.log)

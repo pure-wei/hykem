@@ -266,7 +266,8 @@ ClientState generate_client(Group group, Backend backend) {
     return {encode_share(group, ShareRole::client, ecdhe.public_key, kem.public_key), std::move(ecdhe), std::move(kem)};
 }
 
-ServerResult respond(Group group, Backend backend, const Bytes& client_share, StageTimes* timing) {
+ServerResult respond(Group group, Backend backend, const Bytes& client_share, StageTimes* timing,
+                     HybridOutput output) {
     const Timer request_timer;
     auto client = decode_share(group, ShareRole::client, client_share);
     const auto pre = request_timer.elapsed_ns();
@@ -276,7 +277,7 @@ ServerResult respond(Group group, Backend backend, const Bytes& client_share, St
     auto kem = kem_encaps(group, backend, client.kem);
     const auto kem_end = request_timer.elapsed_ns();
     auto shared = combine_shared_secret(group, ec_secret, kem.shared_secret);
-    auto derived = derive_hybrid_key(shared);
+    auto derived = output == HybridOutput::prototype_key ? derive_hybrid_key(shared) : SecretBytes();
     const auto key = request_timer.elapsed_ns();
     auto share = encode_share(group, ShareRole::server, ecdhe.public_key, kem.ciphertext);
     const auto post = request_timer.elapsed_ns();

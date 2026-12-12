@@ -115,7 +115,7 @@ Config load_config(const std::string& path, Group group) {
     c.scheduler.max_wait_us = f.integer("max_wait_us");
     c.scheduler.fixed_batch = f.integer("fixed_batch");
     c.scheduler.min_gpu_batch = f.integer("min_gpu_batch");
-    c.reverse_min_gpu_batch = f.integer("reverse_min_gpu_batch", 48);
+    c.reverse_min_gpu_batch = f.integer("reverse_min_gpu_batch", reverse_min_gpu_batch);
     if (c.reverse_min_gpu_batch < 32) throw std::invalid_argument("reverse_min_gpu_batch must be at least 32");
     c.scheduler.cpu_batch = f.integer("cpu_batch");
     c.scheduler.cpu_quantum = f.integer("cpu_quantum");
@@ -124,7 +124,7 @@ Config load_config(const std::string& path, Group group) {
     c.scheduler.poll_us = f.integer("poll_us");
     c.scheduler.gpu_contention_weight = f.number("gpu_contention_weight");
     c.scheduler.gpu_reserve_us = f.integer("gpu_reserve_us", 1000);
-    c.reverse_gpu_reserve_us = f.integer("reverse_gpu_reserve_us", 2000);
+    c.reverse_gpu_reserve_us = f.integer("reverse_gpu_reserve_us", reverse_gpu_reserve_us);
     c.p256_two_core_2ms_gpu_reserve_us = f.integer("p256_two_core_2ms_gpu_reserve_us", c.scheduler.gpu_reserve_us);
     c.scheduler.planning_sla_us = f.integer("planning_sla_us", 0);
     const auto p256_planning_sla = f.integer("p256_planning_sla_us", c.scheduler.planning_sla_us);

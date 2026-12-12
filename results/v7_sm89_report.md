@@ -186,3 +186,7 @@ Medians over five interleaved rounds, including certificate, exporter and applic
 ## 后续证据 · 2026-12-12 · 后端对照的范围
 
 二期比较 CPU、生产正向 cuda_v2 和反向拆分，并用相同闭合轮次重校两种 SLA 路径。反向结果的 GPU 阶段是 X25519，cuPQC 与自研 ML-KEM 的历史对照仍使用本报告的 V7 CSV。 [反向拆分二期报告](exp_reverse_split/report_sm89.md#二期实测--2026-12-12)
+
+## 后续证据 · 2026-12-12 · Group A 反向拆分三期 TLS
+
+三期另行比较 Group A 原生 TLS、正向 `cuda_v2` 与反向 X25519。正式四档的正向 GPU 中位成功份额为 2.7%–16.2%，反向均为 0.0%。cuPQC 与 `cuda_v2` 的比较沿用本页 V7 采集。 [三期报告](exp_reverse_split/report_tls_sm89.md) · [正式逐轮 CSV](exp_reverse_split/tier4_v3_tls_handshake.csv)

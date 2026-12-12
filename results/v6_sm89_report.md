@@ -288,3 +288,7 @@ python3 scripts/run_arch_suite.py --arch sm_120 --cpus 0,2,4,6 --cuda-architectu
 ## 后续证据 · 2026-12-12 · 反向分支的独立门禁
 
 两种 X25519 布局与 OpenSSL 做了字节级差分、毒化和清零检查。两布局的 STACK、LOCAL 与 LDL/STL 为零，packed 为 70 REG、spread 为 80 REG。二期闭合和调度器回归随全部 15 项 CTest 通过。 [反向拆分二期报告](exp_reverse_split/report_sm89.md#二期实测--2026-12-12)
+
+## 后续证据 · 2026-12-12 · Group A 反向拆分三期 TLS
+
+三期 Release 门禁通过 16/16 CTest（含 dudect 快跑、CUDA 差分、新鲜回放和清零），新的 `tls_reverse_split` 连续通过 20 轮。现有 SASS 审计仍对应各自内核测次，三期新增的是 TLS 双槽位正确性与完整握手性能证据。 [三期报告](exp_reverse_split/report_tls_sm89.md) · [16/16 CTest 与 20 轮 TLS 日志](exp_reverse_split/tier4_v3_tls_ctest.log)

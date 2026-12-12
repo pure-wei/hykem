@@ -232,3 +232,7 @@ python3 scripts/run_arch_suite.py --arch sm_120 --cpus 0,2,4,6 --cuda-architectu
 ## 后续证据 · 2026-12-12 · 主机快路径和尾延迟
 
 一期 Load-Shift / 5 ms / 12k/s 的反向请求不提交 GPU，但旧提交延迟 p99 已有 1,937.3 µs。原代码复跑为 201.4 µs。Burst / 2 ms 的失败档则确实提交 GPU 并超时，二期按这两种情况分别核对接入延迟和准入预算。最终零 GPU 快路径的 Burst / 2 ms 重复中，CPU/反向最高达标发压由 40/24k/s 变为 24/40k/s。 [反向拆分二期报告](exp_reverse_split/report_sm89.md#二期实测--2026-12-12)
+
+## 后续证据 · 2026-12-12 · Group A 反向拆分三期 TLS
+
+三期沿用四核事件驱动 BIO worker 与原有 CPU 回退。128 并发反向相对原生的配对吞吐为 1.013×（0 ms）与 1.000×（1 ms），两档区间都包含 1×。64 并发 / 1 ms 吞吐为 0.949× [0.885, 0.966]。上述反向轮次 GPU 份额均为 0.0%。 [三期报告](exp_reverse_split/report_tls_sm89.md) · [正式逐轮 CSV](exp_reverse_split/tier4_v3_tls_handshake.csv)

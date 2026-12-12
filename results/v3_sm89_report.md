@@ -93,3 +93,7 @@ V4 的 Group B/C 迁移需要增加各自 KEYMGMT 组 ID/格式和 KEM 实现，
 ## 后续证据 · 2026-12-12 · 同批重叠与准入
 
 Group A 的新档位把 ML-KEM 留在四核 CPU，把 X25519 放上 GPU。已到达的反向批量至少为 32，低深度、预算不足或槽位忙时直接尝试 CPU 派发。闭合双指标的 95% CI 交叉对 CPU 为 B=64、对正向拆分为 B=32。 [反向拆分二期报告](exp_reverse_split/report_sm89.md#二期实测--2026-12-12)
+
+## 后续证据 · 2026-12-12 · Group A 反向拆分三期 TLS
+
+反向 SLA 的最小批量 48、GPU 预留 2,000 µs 应用于完整 TLS。64/128 并发与 0/1 ms 模拟 RTT 的正式四档中，28 个反向轮次 GPU 提交均为零。GPU 端的双槽完成则由独立的正确性 fixture 验证，128 并发时两槽各完成 64 条握手。 [三期报告](exp_reverse_split/report_tls_sm89.md) · [16/16 CTest 与 20 轮 TLS 日志](exp_reverse_split/tier4_v3_tls_ctest.log)

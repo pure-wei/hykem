@@ -143,6 +143,8 @@ int encapsulate(void* context, unsigned char* ct, std::size_t* ct_bytes,
             pending->result->share.size()!=dimensions.server_share_bytes ||
             pending->result->shared_secret.size()!=dimensions.shared_secret_bytes) return 0;
         std::memcpy(ct,pending->result->share.data(),dimensions.server_share_bytes);
+        // This is the raw RFC 10024 secret. libssl runs the TLS key schedule
+        // and the pending response wipes its private copy on destruction.
         std::memcpy(ss,pending->result->shared_secret.data(),dimensions.shared_secret_bytes);
         *ct_bytes = dimensions.server_share_bytes;
         *ss_bytes = dimensions.shared_secret_bytes;

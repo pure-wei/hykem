@@ -236,3 +236,7 @@ for scenario in Steady Burst Load-Shift; do
 done
 awk 'FNR!=1 || NR==1' "${outputs[@]}" > "$data/tier4_v2_open_loop.csv"
 ```
+
+## 后续证据 · 2026-12-12 · 三期完整握手
+
+Group A 反向拆分接入 OpenSSL 4.1 异步 TLS 1.3，64/128 并发通过 GPU 双槽正确性门禁。正式四档使用二期反向准入，成功 GPU 份额均为 0.0%。独立配对结果、Amdahl 估算与 HKDF 消融也一并归档。 [三期报告](report_tls_sm89.md)

@@ -83,3 +83,7 @@ BlockingSync 用于提交之后的等待。Eager 和 Graph 的 ECDHE 先于 wait
 ## 后续证据 · 2026-12-12 · CUDA Graph 分段计时
 
 二期将 GPU X25519 的隔离 Event 和闭合配对分开归档。B=128 packed 隔离 kernel p50 为 316.4 µs，完整链路的 kernel 轮均值中位数为 348.9 µs。spread 布局同档为 316.4 µs，未改变正式布局。 [反向拆分二期报告](exp_reverse_split/report_sm89.md#二期实测--2026-12-12)
+
+## 后续证据 · 2026-12-12 · Group A 反向拆分三期 TLS
+
+二期反向 B=128 的闭合批 p50 加速为 2.470×。三期 128 并发完整 TLS 中，原生服务端协商占每连接墙时的中位数为 0.818%（0 ms）和 0.597%（1 ms）。用整段占比做 Amdahl 情景估算得到 1.0049× 与 1.0036×。 [三期报告](exp_reverse_split/report_tls_sm89.md)

@@ -158,3 +158,13 @@ Base `3f072e2` plus V3 working tree. Source and configuration SHA-256 `6cf1cdb69
 | 反向预算预留与最小批量 | 使用 2,000 µs 预留、最小批量 48，逐场景/SLA 启动的九组正式测试中，5 ms 的 Steady、Burst、Load-Shift 达到 88、72、72k/s，四项绝对发压门槛均达到。严格同日 CPU 对照达 7/9；落后两组均为零 GPU，在重复中分别反转与持平。 [正式开放](exp_reverse_split/tier4_v2_open_loop.csv) · [回退复跑](exp_reverse_split/step4_cpu_fallback_recheck.csv) | 保留实验默认与全部门限消融，未确认逐组一致领先 CPU |
 
 二期证据回填 V1–V8 的对应章节与论文总表。后续按 `hykem_agent_bootstrap.md` 中的归档规则追加有日期的数据和门禁来源。
+
+## 2026-12-12 · Group A 反向拆分三期 TLS
+
+基于 `801c6e4`，RTX 4070 Ti SUPER / sm_89，CUDA 12.8.1，OpenSSL 4.1.0，固定四物理核 `0,2,4,6`。正式四档各七轮交错配对，每路每轮 512 条。 [三期报告](exp_reverse_split/report_tls_sm89.md)
+
+| 对照 | 实测 | 决策 |
+|---|---|---|
+| 反向 GPU → OpenSSL TLS | `tls_reverse_split` 的 64/128 并发握手分别在两槽成功 64/0 与 64/64 条，检查 WANT_ASYNC、证书与主机名、协商组、双方 exporter 与双向应用记录。全部 CTest 16/16，新增测试重复 20/20。 [16/16 CTest 与 20 轮 TLS 日志](exp_reverse_split/tier4_v3_tls_ctest.log) | 保留 Group A 的原始 TLS 秘密接口和双槽门禁 |
+| 原生 / 正向 → 反向完整握手 | 反向四档 GPU 份额均 0.0%。128 并发 / 0、1 ms，反向相对原生配对吞吐为 1.013× [0.969, 1.044]、1.000× [0.924, 1.016]，p99 比为 0.942× [0.917, 0.987]、0.940× [0.881, 1.106]。 [正式逐轮 CSV](exp_reverse_split/tier4_v3_tls_handshake.csv) | 保留最小批量 48 与 2,000 µs 预留，完整 TLS 的反向 GPU 性能待实际命中验证 |
+| 原型 HKDF → 直接交付原始秘密 | 128 并发 / 0 ms，配对吞吐和 p99 比为 0.996× / 0.977×。1 ms 首测为 0.882× / 1.151×，独立复测为 0.997× / 0.965×，复测区间均跨 1×。 [首测 CSV](exp_reverse_split/tier4_v3_tls_hkdf_ablation.csv) · [独立复测 CSV](exp_reverse_split/tier4_v3_tls_hkdf_recheck.csv) | 保留 TLS 原始秘密模式，报告实测波动及尚未确认的性能收益 |

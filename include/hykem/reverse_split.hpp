@@ -17,6 +17,8 @@ struct X25519BatchOutput {
 };
 
 enum class ReverseLayout { packed, spread };
+inline constexpr unsigned reverse_min_gpu_batch = 48;
+inline constexpr unsigned reverse_gpu_reserve_us = 2'000;
 
 namespace testing { struct ReverseSplitAccess; }
 
