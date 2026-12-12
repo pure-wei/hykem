@@ -152,3 +152,14 @@ V6 两核的 Steady / 1、2、5 ms，CPU/SLA 成功吞吐依次为 25.29/25.28�
 | Full-Offload I / II | `6972ac5` / `9b20f74` | [一期](https://github.com/pure-wei/hykem/blob/6972ac5/results/exp_full_gpu_sm89_report.md) · [二期](https://github.com/pure-wei/hykem/blob/9b20f742f550fc087abb6ef5f29cd63fa24241de/results/exp_full_gpu_v2_sm89_report.md) |
 
 [开发日志与保留/回退决定](kernel_ledger.md)
+
+## V9 设计空间探索（标量 vs AVX2、反向拆分与 TLS Amdahl 边界）
+
+| 论文章节 | 可引用结论 | 直接数据 |
+|---|---|---|
+| AVX2 与 CPU 服务时间 | B=128 的 ML-KEM-768 从 846.8 降到 200.4 µs（4.23×）。X25519 服务占比从 55.7% 升至 81.3%。 | [标量](exp_reverse_split/tier1_scalar_cpu.csv) · [同测次 AVX2](exp_reverse_split/tier4_closed_overlap.csv) |
+| 闭合批量五档对照 | 反向拆分对 AVX2 CPU 的配对交叉点为 B=64，达到 501.4 µs 和 124.13k 请求/s，p50 加速 1.528×。B=128 为 587.9 µs 和 213.74k 请求/s，p50 加速 2.470× [1.812, 2.484]，X25519 kernel 为 348.9 µs。全卸载使用独立实验的绝对值。 | [二期逐轮](exp_reverse_split/tier4_v2_closed_overlap.csv) · [五档表](v9_sm89_report.md#2-五档闭合消融) |
+| 开放到达与回退 | 5 ms 下反向的 Steady、Burst、Load-Shift 最高达标发压分别为 88、72、72k/s，均超过同次纯 CPU。Steady 与正向同为 88k/s，Burst、Load-Shift 的反向成功 GPU 份额为 58.7%、61.4%。反向在 1/2 ms 走 CPU，正式矩阵 7/9 个最高达标档达到或超过纯 CPU。 | [开放九组](exp_reverse_split/tier4_v2_open_loop.csv) · [零卸载复跑](exp_reverse_split/step4_cpu_fallback_recheck.csv) |
+| 完整异步 TLS | 128 并发、0/1 ms 模拟 RTT 下，原生服务端协商占比为 0.818% / 0.597%。固定其他成本时，Amdahl 情景估算为 1.0049× / 1.0036×。反向相对原生的配对吞吐为 1.013× / 1.000×，配对 p99 比为 0.942× / 0.940×。正式四档均走反向 CPU 回退（GPU 份额 0.0%）。 | [TLS 逐轮](exp_reverse_split/tier4_v3_tls_handshake.csv) · [TLS 区间及方法](exp_reverse_split/report_tls_sm89.md) |
+
+四核 Release CUDA/cuPQC 的主线回归为 16/16。早先在 GPU 正确性用例中，128 并发的两个槽位各完成 64 条握手。RTX 5090 的后续 V9 复验需单独校准和验证反向卸载边界。 [V9 完整报告](v9_sm89_report.md) · [三期门禁](exp_reverse_split/tier4_v3_tls_ctest.log) · [5090 迁移](../docs/RTX5090_MIGRATION.md)

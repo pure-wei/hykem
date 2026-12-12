@@ -168,3 +168,11 @@ Base `3f072e2` plus V3 working tree. Source and configuration SHA-256 `6cf1cdb69
 | 反向 GPU → OpenSSL TLS | `tls_reverse_split` 的 64/128 并发握手分别在两槽成功 64/0 与 64/64 条，检查 WANT_ASYNC、证书与主机名、协商组、双方 exporter 与双向应用记录。全部 CTest 16/16，新增测试重复 20/20。 [16/16 CTest 与 20 轮 TLS 日志](exp_reverse_split/tier4_v3_tls_ctest.log) | 保留 Group A 的原始 TLS 秘密接口和双槽门禁 |
 | 原生 / 正向 → 反向完整握手 | 反向四档 GPU 份额均 0.0%。128 并发 / 0、1 ms，反向相对原生配对吞吐为 1.013× [0.969, 1.044]、1.000× [0.924, 1.016]，p99 比为 0.942× [0.917, 0.987]、0.940× [0.881, 1.106]。 [正式逐轮 CSV](exp_reverse_split/tier4_v3_tls_handshake.csv) | 保留最小批量 48 与 2,000 µs 预留，完整 TLS 的反向 GPU 性能待实际命中验证 |
 | 原型 HKDF → 直接交付原始秘密 | 128 并发 / 0 ms，配对吞吐和 p99 比为 0.996× / 0.977×。1 ms 首测为 0.882× / 1.151×，独立复测为 0.997× / 0.965×，复测区间均跨 1×。 [首测 CSV](exp_reverse_split/tier4_v3_tls_hkdf_ablation.csv) · [独立复测 CSV](exp_reverse_split/tier4_v3_tls_hkdf_recheck.csv) | 保留 TLS 原始秘密模式，报告实测波动及尚未确认的性能收益 |
+
+## 2026-12-12 · V9 里程碑
+
+主线合并提交 `500f241` 保留 `16bd3eb` 的三期实验历史与原始数据。V1–V8 主线报告和 CSV 保持归档原件，实验分支中的阶段补记可沿合并父提交追溯。V9 归档只复核 CSV、归并报告和执行回归门禁。 [V9 总报告](v9_sm89_report.md) · [论文数据总表](PAPER_SUMMARY_SM89.md)
+
+- RTX 4070 Ti SUPER（sm_89）Release CUDA/cuPQC 构建完成，`taskset -c 0,2,4,6 ctest --test-dir build-v7-cupqc --output-on-failure` 通过 16/16，包含三组差分、cuPQC、反向闭合与反向 TLS。
+- 保留 Group A 反向拆分、原有 CPU 快路径和正向批处理。V9 归档分别记录协商微基准加速、开放到达达标范围及完整 TLS 的零反向 GPU 命中。 [闭合样本](exp_reverse_split/tier4_v2_closed_overlap.csv) · [开放样本](exp_reverse_split/tier4_v2_open_loop.csv) · [TLS 样本](exp_reverse_split/tier4_v3_tls_handshake.csv)
+- sm_89 阶段归档封板。下一里程碑为 RTX 5090（sm_120）上复验 V9 的反向路由、完整 TLS 实际 GPU 命中与架构交叉点。 [迁移手册](../docs/RTX5090_MIGRATION.md)
