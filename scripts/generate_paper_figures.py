@@ -74,6 +74,21 @@ COLOCATION_BATCHES = (16, 32)
 STREAM_COUNTS = (1, 2, 4, 8)
 RTTS = (0, 1, 10)
 
+V9_BATCHES = (16, 32, 64, 128)
+V9_RTTS = (0, 1)
+V9_SCALAR, V9_REVERSE = "cpu_scalar_mt", "reverse_split_graph"
+V9_POLICIES = (CPU, "sla_hybrid", "reverse_split_sla")
+V9_TLS_MODES = (CUPQC_TLS[0], CUPQC_TLS[1], "hykem_async_tls_reverse_split")
+V9_ROUTE_LABELS = ("CPU / native TLS", "Forward split", "Reverse split")
+V9_SERVICE_FIELDS = ("t_pre_us", "t_x_us", "t_cpu_kem_us", "t_k_us", "t_post_us")
+V9_ROUTES = (
+    (V9_SCALAR, "Scalar CPU", SYSTEM_COLORS[1], ":", "D"),
+    (CPU, "AVX2 CPU", POLICY_COLORS[0], "-", "o"),
+    (GRAPH, "Forward split", POLICY_COLORS[1], "-", "s"),
+    (V9_REVERSE, "Reverse split", POLICY_COLORS[2], "-", "^"),
+    (FULL, "Full offload", GROUP_COLORS[0], "--", "v"),
+)
+
 
 def input_files(results, arch, revision):
     suffix = arch.replace("_", "")
@@ -561,9 +576,13 @@ def legend_panel(ax, handles, ncols):
     ax.legend(handles=handles, loc="center", ncols=ncols, frameon=False)
 
 
-def save(figure, destination, text, title, tag):
+def save_images(figure, destination, title, tag):
     figure.savefig(destination.with_suffix(".pdf"), metadata={"Title": title, "Subject": tag})
     figure.savefig(destination.with_suffix(".png"), dpi=360)
+
+
+def save(figure, destination, text, title, tag):
+    save_images(figure, destination, title, tag)
     destination.with_suffix(".tex").write_text(
         f"% {title}\n% HyKEM inputs {tag}. In the preamble use \\usepackage{{booktabs}}.\n{text}\n", encoding="utf-8"
     )
@@ -1055,12 +1074,203 @@ def figure_system_stack(out, tag, arrivals, tls, colocation, rtt, affinity, regi
     save(figure, out / "fig6_system_stack_and_rtt", tex, title, tag)
 
 
+def v9_closed_trials(path, modes, affinity):
+    fields = ("group", "path", "batch", "round", "batches", "cpu_affinity", "p50_us", "requests_per_s",
+              *V9_SERVICE_FIELDS)
+    index = defaultdict(dict)
+    for row in read_csv(path, fields):
+        batch, mode = int(row["batch"]), row["path"]
+        if batch in V9_BATCHES and mode in modes:
+            if row["group"] != GROUPS["A"] or row["cpu_affinity"] != affinity or int(row["batches"]) != 64:
+                raise ValueError(f"{path}: non-matching Group A closed-batch budget")
+            insert(index, (mode, batch), int(row["round"]), row)
+    return {(mode, batch): rounds(index, (mode, batch), 7) for mode in modes for batch in V9_BATCHES}
+
+
+def v9_tls_trials(path, affinity):
+    fields = ("group", "mode", "round", "concurrency", "rtt_ms", "connections", "cpu_affinity", "workers",
+              "handshakes_per_s", "p99_us", "server_negotiation_share_p50_pct", "gpu_share_pct")
+    index = defaultdict(dict)
+    for row in read_csv(path, fields):
+        mode, delay, concurrency = row["mode"], int(row["rtt_ms"]), int(row["concurrency"])
+        if (row["group"] != GROUPS["A"] or mode not in V9_TLS_MODES or delay not in V9_RTTS
+                or concurrency not in SYSTEM_CONCURRENCIES or int(row["connections"]) != 512
+                or row["cpu_affinity"] != affinity or int(row["workers"]) != 4
+                or number(row, "server_negotiation_share_p50_pct") > 100 or number(row, "gpu_share_pct") > 100):
+            raise ValueError(f"{path}: unexpected V9 TLS workload or invalid share")
+        insert(index, (concurrency, delay, mode), int(row["round"]), row)
+    return {(delay, mode): rounds(index, (128, delay, mode), 7) for delay in V9_RTTS for mode in V9_TLS_MODES}
+
+
+def v9_data(results, arch):
+    folder = results / "exp_reverse_split"
+    affinity = "0,2,4,6"
+    scalar = v9_closed_trials(folder / "tier1_scalar_cpu.csv", (V9_SCALAR,), affinity)
+    same_day = v9_closed_trials(folder / "tier4_closed_overlap.csv", (CPU,), affinity)
+    phase_two = v9_closed_trials(folder / "tier4_v2_closed_overlap.csv", (CPU, GRAPH, V9_REVERSE), affinity)
+    full = v9_closed_trials(folder / "tier5_full_offload.csv", (FULL,), affinity)
+    stages = {
+        key: (mid(trials, "t_cpu_kem_us", True),
+              median(100 * number(row, "t_x_us") / sum(number(row, field) for field in V9_SERVICE_FIELDS)
+                     for row in trials))
+        for key, trials in (scalar | same_day).items()
+    }
+    closed = {key: (mid(trials, "p50_us", True), mid(trials, "requests_per_s", True) / 1_000)
+              for key, trials in (scalar | phase_two | full).items()}
+    paired = {batch: bootstrap((phase_two[CPU, batch], phase_two[V9_REVERSE, batch]),
+                               np.random.default_rng(203)) for batch in V9_BATCHES}
+
+    grid = open_comparison(folder / "tier4_v2_open_loop.csv", arch, affinity, {"A": GROUPS["A"]},
+                           SCENARIOS, V9_POLICIES, 3)
+    offered = {}
+    for scenario in SCENARIOS:
+        for policy in V9_POLICIES:
+            trials = grid["A", scenario, 5_000, policy]
+            best = highest_sustainable(trials)
+            if best is None:
+                raise ValueError(f"{folder}: no sustainable 5 ms run for {scenario}, {policy}")
+            goodput, p99, rate = best
+            share = mid(trials[rate], "gpu_success_ratio")
+            if share > 1:
+                raise ValueError(f"{folder}: invalid GPU success ratio for {scenario}, {policy}")
+            offered[scenario, policy] = rate / 1_000, goodput / 1_000, p99 / 1_000, 100 * share
+
+    tls_trials = v9_tls_trials(folder / "tier4_v3_tls_handshake.csv", affinity)
+    tls = {key: (mid(trials, "handshakes_per_s", True) / 1_000, mid(trials, "p99_us", True) / 1_000,
+                 mid(trials, "gpu_share_pct"))
+           for key, trials in tls_trials.items()}
+    amdahl = {}
+    speedup = paired[V9_BATCHES[-1]][1, 0]
+    for delay in V9_RTTS:
+        share = mid(tls_trials[delay, V9_TLS_MODES[0]], "server_negotiation_share_p50_pct")
+        fraction = share / 100
+        amdahl[delay] = share, 1 / (1 - fraction + fraction / speedup)
+    return stages, closed, paired, offered, tls, amdahl
+
+
+def figure_v9_closed(out, tag, stages, closed, paired):
+    title = "Group A CPU bottleneck and closed-batch ablation"
+    fig, axes = plt.subplots(2, 2, figsize=(11.5, 6.4), sharex="col", layout="constrained")
+    fig.suptitle(title, fontsize=15)
+    for ax in axes.flat:
+        axes_style(ax)
+        ax.set_xscale("log", base=2)
+        ax.set_xticks(V9_BATCHES, V9_BATCHES)
+    for route, label, color, style, marker in V9_ROUTES[:2]:
+        for metric in (0, 1):
+            axes[metric, 0].plot(V9_BATCHES, [stages[route, batch][metric] for batch in V9_BATCHES],
+                                 label=label, color=color, linestyle=style, marker=marker)
+    for route, label, color, style, marker in V9_ROUTES:
+        for metric in (0, 1):
+            axes[metric, 1].plot(V9_BATCHES, [closed[route, batch][metric] for batch in V9_BATCHES],
+                                 label=label, color=color, linestyle=style, marker=marker)
+    axes[0, 0].set(title="(a) AVX2 shifts CPU service time", ylabel="ML-KEM service (µs)", ylim=(0, None))
+    axes[0, 1].set(title="(b) Five execution paths", ylabel="Batch p50 (µs)", ylim=(0, None))
+    axes[1, 0].set(xlabel="Batch size", ylabel="X25519 share of CPU service", ylim=(0, 100))
+    axes[1, 0].yaxis.set_major_formatter(PercentFormatter(xmax=100, decimals=0))
+    axes[1, 1].set(xlabel="Batch size", ylabel="Throughput (k req/s)", ylim=(0, None))
+    for ax in axes[0]:
+        ax.legend(loc="upper left", ncols=2, frameon=False)
+
+    batch = V9_BATCHES[-1]
+    kem_speed = stages[V9_SCALAR, batch][0] / stages[CPU, batch][0]
+    axes[0, 0].text(0.05, 0.76, f"B={batch}: {kem_speed:.2f}× faster ML-KEM",
+                    transform=axes[0, 0].transAxes)
+    speedup, low, high = paired[batch][1]
+    axes[0, 1].text(0.96, 0.05, f"B={batch}: {speedup:.3f}× paired p50  [{low:.3f}, {high:.3f}]",
+                    transform=axes[0, 1].transAxes, ha="right")
+    fig.supxlabel("Four physical cores on sm_89. Full offload uses an independent run. "
+                  "Brackets show the paired 95% CI.", fontsize=9)
+    save_images(fig, out / "fig7_v9_scalar_avx2_reverse_split", title, tag)
+    plt.close(fig)
+
+
+def figure_v9_service(out, tag, offered, tls, amdahl):
+    title = "5 ms open-loop capacity and complete TLS 1.3"
+    fig = plt.figure(figsize=(11.5, 5.5), layout="constrained")
+    grid = fig.add_gridspec(2, 2, width_ratios=(1.15, 1))
+    capacity = fig.add_subplot(grid[:, 0])
+    rate = fig.add_subplot(grid[0, 1])
+    latency = fig.add_subplot(grid[1, 1], sharex=rate)
+    fig.suptitle(title, fontsize=15)
+    categories = np.arange(len(SCENARIOS))
+    rtts = np.arange(len(V9_RTTS))
+    width = 0.23
+    for j, (policy, mode, label, color) in enumerate(zip(V9_POLICIES, V9_TLS_MODES, V9_ROUTE_LABELS, POLICY_COLORS)):
+        offset = (j - 1) * width
+        samples = [offered[scenario, policy] for scenario in SCENARIOS]
+        style = {"color": color, "hatch": ("", "//", "..")[j], "edgecolor": "#303842", "linewidth": 0.45}
+        bars = capacity.bar(categories + offset, [item[0] for item in samples], width, label=label, **style)
+        capacity.bar_label(bars, [f"{value:.0f}\n{share:.1f}%" for value, _, _, share in samples],
+                           fontsize=8.5, padding=3)
+        for metric, ax in enumerate((rate, latency)):
+            ax.bar(rtts + offset, [tls[delay, mode][metric] for delay in V9_RTTS], width, **style)
+    for ax in (capacity, rate, latency):
+        axes_style(ax)
+    capacity.set_xticks(categories, SCENARIOS)
+    capacity.set(title="(a) Highest rate passing all three rounds", ylabel="Offered rate (k req/s)",
+                 ylim=(0, max(item[0] for item in offered.values()) * 1.29))
+    capacity.legend(loc="upper center", ncols=3, frameon=False)
+    rate.set(title="(b) Complete TLS 1.3 · 128 concurrent handshakes", ylabel="Throughput (k TLS/s)")
+    rate.tick_params(labelbottom=False)
+    latency.set(ylabel="p99 latency (ms)")
+    latency.set_xticks(rtts, [f"{delay} ms simulated RTT\n{share:.2f}% native negotiation\n{model:.4f}× Amdahl estimate"
+                            for delay, (share, model) in amdahl.items()])
+    reverse_share = " / ".join(f"{tls[delay, V9_TLS_MODES[-1]][2]:.1f}%" for delay in V9_RTTS)
+    fig.supxlabel(f"Open-loop bar labels show the passing rate and successful GPU share. "
+                  f"TLS reverse GPU share: {reverse_share}.", fontsize=9)
+    save_images(fig, out / "fig8_v9_open_loop_5ms_and_tls", title, tag)
+    plt.close(fig)
+
+
+def v9_table(stages, closed, paired, offered, tls, amdahl):
+    stage_rows = []
+    for batch in V9_BATCHES:
+        scalar, scalar_share = stages[V9_SCALAR, batch]
+        avx2, avx2_share = stages[CPU, batch]
+        stage_rows.append((batch, f"{scalar:.1f}", f"{avx2:.1f}", f"{scalar / avx2:.2f}",
+                           f"{scalar_share:.1f}", f"{avx2_share:.1f}"))
+    open_rows = []
+    for scenario in SCENARIOS:
+        for policy, label in zip(V9_POLICIES, ("CPU only", *V9_ROUTE_LABELS[1:])):
+            rate, goodput, p99, share = offered[scenario, policy]
+            open_rows.append((scenario, label, f"{rate:.0f}", f"{goodput:.2f}", f"{p99:.3f}", f"{share:.1f}"))
+    tls_rows = []
+    for delay in V9_RTTS:
+        for mode, label in zip(V9_TLS_MODES, ("Native OpenSSL", *V9_ROUTE_LABELS[1:])):
+            rate, p99, share = tls[delay, mode]
+            tls_rows.append((delay, label, f"{rate:.3f}", f"{p99:.3f}", f"{share:.1f}"))
+
+    tables = [
+        ("CPU ML-KEM service time and X25519 share",
+         booktabs(["$B$", r"Scalar ($\mu$s)", r"AVX2 ($\mu$s)", "Speedup", r"Scalar X25519 (\%)", r"AVX2 X25519 (\%)"], stage_rows)),
+        ("Closed-batch medians with an independent full-offload run",
+         booktabs(["Path", "$B$", r"Batch p50 ($\mu$s)", "k req/s"],
+                  [(label, batch, f"{closed[route, batch][0]:.1f}", f"{closed[route, batch][1]:.2f}")
+                   for route, label, *_ in V9_ROUTES for batch in V9_BATCHES])),
+        (r"Reverse split relative to same-round AVX2 CPU (95\% CI)",
+         booktabs(["$B$", "p50 speedup", "Throughput speedup"],
+                  [(batch, *format_intervals(paired[batch][::-1])) for batch in V9_BATCHES])),
+        ("Open-loop capacity at a 5 ms SLA",
+         booktabs(["Workload", "Path", "Offered (k/s)", "Goodput (k/s)", "p99 (ms)", r"GPU (\%)"], open_rows)),
+        ("Complete TLS at 128 concurrent handshakes",
+         booktabs(["Simulated RTT (ms)", "Path", "k TLS/s", "p99 (ms)", r"GPU (\%)"], tls_rows)),
+        ("Amdahl estimate with other costs held fixed",
+         booktabs(["RTT (ms)", r"Native negotiation (\%)", "Modeled speedup"],
+                  [(delay, f"{share:.3f}", f"{model:.4f}") for delay, (share, model) in amdahl.items()])),
+    ]
+    preamble = "% HyKEM V9 sm_89. In the preamble use \\usepackage{booktabs}.\n"
+    sections = [rf"\noindent\textbf{{{title}}}" + "\n\\par\\smallskip\n" + table
+                for title, table in tables]
+    return preamble + "\n\n\\par\\medskip\n\n".join(sections) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results-dir", type=Path, default=Path("results"))
     parser.add_argument("--arch", choices=("sm_89", "sm_120"), required=True)
     parser.add_argument("--out-dir", type=Path)
-    parser.add_argument("--revision", help="exact revision prefix, e.g. v6 (defaults to latest complete results)")
+    parser.add_argument("--revision", help="exact result revision, e.g. v6, or v9 with sm_89 for Figs 7–8")
     partial = parser.add_mutually_exclusive_group()
     partial.add_argument("--cupqc-only", action="store_true",
                          help="render Fig 5 from the four paired cuPQC CSVs without requiring Figs 1–4 inputs")
@@ -1079,6 +1289,23 @@ def main():
     partial_figures = args.cupqc_only or args.v8_only
     if partial_figures and args.full_offload_csv:
         parser.error("--full-offload-csv applies to Fig 2")
+
+    out = args.out_dir or args.results_dir / ("figures_" + args.arch.replace("_", ""))
+    matplotlib.rcParams.update({"font.size": 9, "axes.spines.right": False, "axes.spines.top": False,
+                                "pdf.fonttype": 42, "axes.titleweight": "bold", "legend.fontsize": 8.5})
+    if args.arch == "sm_89" and args.revision == "v9":
+        if partial_figures or args.full_offload_csv:
+            parser.error("V9 renders the standalone sm_89 archive from exp_reverse_split")
+        stages, closed, paired, offered, tls, amdahl = v9_data(args.results_dir, args.arch)
+        out.mkdir(parents=True, exist_ok=True)
+        table_dir = out.parent / "tables"
+        table_dir.mkdir(parents=True, exist_ok=True)
+        figure_v9_closed(out, "v9_sm89", stages, closed, paired)
+        figure_v9_service(out, "v9_sm89", offered, tls, amdahl)
+        table = table_dir / "table_v9_ablation.tex"
+        table.write_text(v9_table(stages, closed, paired, offered, tls, amdahl), encoding="utf-8")
+        print(f"v9_sm89 → {out} (Figs 7–8, PDF and PNG) · {table}")
+        return
 
     if partial_figures:
         tag = (f"{args.revision}_{args.arch.replace('_', '')}" if args.revision
@@ -1116,10 +1343,7 @@ def main():
         stack_tls = system_tls_data(v8_inputs["tls"], paired_affinity)
         stack_rtt = system_tls_data(v8_inputs["rtt"], paired_affinity, rtt=True)
 
-    out = args.out_dir or args.results_dir / ("figures_" + args.arch.replace("_", ""))
     out.mkdir(parents=True, exist_ok=True)
-    matplotlib.rcParams.update({"font.size": 9, "axes.spines.right": False, "axes.spines.top": False,
-                                "pdf.fonttype": 42, "axes.titleweight": "bold", "legend.fontsize": 8.5})
     if not partial_figures:
         figure_stages(out, tag, closed, events, tuple(sorted(args.batches)), args.diagnostic_batch)
         figure_speedup(out, tag, closed, full)

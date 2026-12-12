@@ -86,7 +86,7 @@ python scripts/run_arch_suite.py --arch sm_89 --cpus 0,2,4,6 --bootstrap \
 | V1–V8 | [历史版本索引](results/PAPER_SUMMARY_SM89.md#按版本追溯) · [V8 完整归档](results/v8_sm89_report.md) | Fig 1–6 及下表所列 CSV |
 | V9 | [标量与 AVX2、五档闭合、开放到达与 TLS](results/v9_sm89_report.md) | [标量](results/exp_reverse_split/tier1_scalar_cpu.csv) · [闭合](results/exp_reverse_split/tier4_v2_closed_overlap.csv) · [开放](results/exp_reverse_split/tier4_v2_open_loop.csv) · [完整 TLS](results/exp_reverse_split/tier4_v3_tls_handshake.csv) |
 
-Fig 1–4 使用 V6 三组归档，Fig 5–6 使用 V8 配对归档。每组提供矢量 PDF、PNG 和可引用的 LaTeX 表格，LaTeX 导言区使用 `booktabs`。 [绘图程序](scripts/generate_paper_figures.py) · [论文数据总表](results/PAPER_SUMMARY_SM89.md)
+Fig 1–4 使用 V6 三组归档，Fig 5–6 使用 V8 配对归档，Fig 7–8 使用 V9 的 Group A 归档。各图提供矢量 PDF、高分辨率 PNG 与对应的 LaTeX 数表，LaTeX 导言区使用 `booktabs`。 [绘图程序](scripts/generate_paper_figures.py) · [论文数据总表](results/PAPER_SUMMARY_SM89.md)
 
 | 图 | 内容 | 归档文件 | 直接输入 |
 |---|---|---|---|
@@ -96,8 +96,16 @@ Fig 1–4 使用 V6 三组归档，Fig 5–6 使用 V8 配对归档。每组提�
 | 4 | 三组完整 TLS，64/128/256 并发 | [PDF](results/figures_sm89/fig4_tls_handshakes.pdf) · [PNG](results/figures_sm89/fig4_tls_handshakes.png) · [TeX](results/figures_sm89/fig4_tls_handshakes.tex) | [V6 TLS](results/v6_sm89_tls_handshake.csv) |
 | 5 | Compact SoA 与 cuPQC 的 Event、资源与三方端到端 | [PDF](results/figures_sm89/fig5_cupqc_comparison.pdf) · [PNG](results/figures_sm89/fig5_cupqc_comparison.png) · [TeX](results/figures_sm89/fig5_cupqc_comparison.tex) | [Event/工作区](results/v8_sm89_cupqc_events.csv) · [闭合](results/v8_sm89_cupqc_overlap.csv) · [开放](results/v8_sm89_cupqc_open_loop.csv) · [TLS](results/v8_sm89_cupqc_tls.csv) · [多流](results/v8_sm89_gpu_colocation.csv) |
 | 6 | 裸 cuPQC 系统消融、多流与 0/1/10 ms RTT | [PDF](results/figures_sm89/fig6_system_stack_and_rtt.pdf) · [PNG](results/figures_sm89/fig6_system_stack_and_rtt.png) · [TeX](results/figures_sm89/fig6_system_stack_and_rtt.tex) | [四方开放](results/v8_sm89_system_open_loop.csv) · [四方 TLS](results/v8_sm89_system_tls.csv) · [多流](results/v8_sm89_gpu_colocation.csv) · [RTT](results/v8_sm89_tls_rtt.csv) |
+| 7 | 标量/AVX2 阶段占比与五档闭合对照 | [PDF](results/figures_sm89/fig7_v9_scalar_avx2_reverse_split.pdf) · [PNG](results/figures_sm89/fig7_v9_scalar_avx2_reverse_split.png) · [V9 TeX](results/tables/table_v9_ablation.tex) | [标量](results/exp_reverse_split/tier1_scalar_cpu.csv) · [同测次 AVX2](results/exp_reverse_split/tier4_closed_overlap.csv) · [闭合](results/exp_reverse_split/tier4_v2_closed_overlap.csv) · [独立全卸载](results/exp_reverse_split/tier5_full_offload.csv) |
+| 8 | 5 ms 开放到达与 128 并发 TLS 的 Amdahl 边界 | [PDF](results/figures_sm89/fig8_v9_open_loop_5ms_and_tls.pdf) · [PNG](results/figures_sm89/fig8_v9_open_loop_5ms_and_tls.png) · [V9 TeX](results/tables/table_v9_ablation.tex) | [开放](results/exp_reverse_split/tier4_v2_open_loop.csv) · [完整 TLS](results/exp_reverse_split/tier4_v3_tls_handshake.csv) · [闭合批加速](results/exp_reverse_split/tier4_v2_closed_overlap.csv) |
 
-只重绘归档图表时，使用同一个新输出目录分别选择 V6 和 V8 输入。归档 Fig 2 通过 `--full-offload-csv` 叠加全卸载分支相对同轮 CPU 的加速比。 [绘图参数](scripts/generate_paper_figures.py)
+从仓库根目录重绘 V9 的 Fig 7–8 和论文数表。指定 `--out-dir` 时，数表写到该目录旁的 `tables/`。
+
+```bash
+python3 scripts/generate_paper_figures.py --arch sm_89 --revision v9
+```
+
+只重绘 Fig 1–6 时，使用同一个新输出目录分别选择 V6 和 V8 输入。归档 Fig 2 通过 `--full-offload-csv` 叠加全卸载分支相对同轮 CPU 的加速比。 [绘图参数](scripts/generate_paper_figures.py)
 
 ```bash
 git cat-file -e 9b20f74^{commit} || git fetch origin exp/gpu-full-offload

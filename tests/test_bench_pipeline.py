@@ -68,3 +68,30 @@ def test_analyzer_pairs_rounds_before_estimation_and_reports_slo(tmp_path):
     }
     assert (tmp_path / "summary.md").is_file()
     assert (tmp_path / "stage_breakdown.png").is_file()
+
+
+def test_v9_figures_render_the_archived_experiments(tmp_path):
+    out = tmp_path / "figures_sm89"
+    proc = subprocess.run([sys.executable, str(ROOT / "scripts/generate_paper_figures.py"),
+                           "--arch", "sm_89", "--revision", "v9", "--results-dir", str(ROOT / "results"),
+                           "--out-dir", str(out)], text=True, capture_output=True)
+    assert proc.returncode == 0, proc.stderr
+    assert {p.name for p in out.iterdir()} == {
+        f"{stem}.{suffix}"
+        for stem in ("fig7_v9_scalar_avx2_reverse_split", "fig8_v9_open_loop_5ms_and_tls")
+        for suffix in ("pdf", "png")
+    }
+    tex = (tmp_path / "tables/table_v9_ablation.tex").read_text()
+    for expected in (
+        r"\textbf{Reverse split relative to same-round AVX2 CPU (95\% CI)}",
+        r"Scalar ($\mu$s) & AVX2 ($\mu$s)",
+        "128 & 846.8 & 200.4 & 4.23 & 55.7 & 81.3",
+        "Reverse split & 128 & 587.9 & 213.74",
+        "Full offload & 128 & 977.5 & 112.09",
+        "128 & 2.470 [1.812, 2.484]",
+        "Burst & Reverse split & 72 & 72.34 & 1.327 & 58.7",
+        "Load-Shift & Reverse split & 72 & 72.23 & 1.754 & 61.4",
+        "0 & 0.818 & 1.0049",
+        "1 & 0.597 & 1.0036",
+    ):
+        assert expected in tex

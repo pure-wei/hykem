@@ -1,0 +1,109 @@
+% HyKEM V9 sm_89. In the preamble use \usepackage{booktabs}.
+\noindent\textbf{CPU ML-KEM service time and X25519 share}
+\par\smallskip
+\begin{tabular}{lrrrrr}
+\toprule
+$B$ & Scalar ($\mu$s) & AVX2 ($\mu$s) & Speedup & Scalar X25519 (\%) & AVX2 X25519 (\%) \\
+\midrule
+16 & 110.9 & 29.2 & 3.79 & 55.1 & 78.6 \\
+32 & 211.8 & 53.5 & 3.96 & 55.5 & 80.0 \\
+64 & 417.3 & 101.0 & 4.13 & 55.7 & 80.9 \\
+128 & 846.8 & 200.4 & 4.23 & 55.7 & 81.3 \\
+\bottomrule
+\end{tabular}
+
+\par\medskip
+
+\noindent\textbf{Closed-batch medians with an independent full-offload run}
+\par\smallskip
+\begin{tabular}{lrrr}
+\toprule
+Path & $B$ & Batch p50 ($\mu$s) & k req/s \\
+\midrule
+Scalar CPU & 16 & 345.7 & 42.43 \\
+Scalar CPU & 32 & 593.9 & 51.36 \\
+Scalar CPU & 64 & 1119.8 & 56.15 \\
+Scalar CPU & 128 & 2182.1 & 58.04 \\
+AVX2 CPU & 16 & 261.3 & 57.53 \\
+AVX2 CPU & 32 & 425.9 & 71.23 \\
+AVX2 CPU & 64 & 766.2 & 81.06 \\
+AVX2 CPU & 128 & 1446.8 & 86.38 \\
+Forward split & 16 & 336.9 & 44.26 \\
+Forward split & 32 & 511.8 & 59.03 \\
+Forward split & 64 & 814.8 & 74.81 \\
+Forward split & 128 & 1454.4 & 85.50 \\
+Reverse split & 16 & 394.0 & 37.96 \\
+Reverse split & 32 & 436.8 & 71.21 \\
+Reverse split & 64 & 501.4 & 124.13 \\
+Reverse split & 128 & 587.9 & 213.74 \\
+Full offload & 16 & 460.1 & 30.68 \\
+Full offload & 32 & 601.1 & 48.55 \\
+Full offload & 64 & 549.8 & 101.85 \\
+Full offload & 128 & 977.5 & 112.09 \\
+\bottomrule
+\end{tabular}
+
+\par\medskip
+
+\noindent\textbf{Reverse split relative to same-round AVX2 CPU (95\% CI)}
+\par\smallskip
+\begin{tabular}{lrr}
+\toprule
+$B$ & p50 speedup & Throughput speedup \\
+\midrule
+16 & 0.660 [0.605, 0.664] & 0.660 [0.625, 0.682] \\
+32 & 0.965 [0.961, 1.015] & 0.993 [0.984, 1.000] \\
+64 & 1.528 [1.496, 1.605] & 1.521 [1.506, 1.612] \\
+128 & 2.470 [1.812, 2.484] & 2.460 [1.787, 2.507] \\
+\bottomrule
+\end{tabular}
+
+\par\medskip
+
+\noindent\textbf{Open-loop capacity at a 5 ms SLA}
+\par\smallskip
+\begin{tabular}{lrrrrr}
+\toprule
+Workload & Path & Offered (k/s) & Goodput (k/s) & p99 (ms) & GPU (\%) \\
+\midrule
+Steady & CPU only & 72 & 73.01 & 0.744 & 0.0 \\
+Steady & Forward split & 88 & 86.72 & 1.976 & 18.0 \\
+Steady & Reverse split & 88 & 87.57 & 1.170 & 5.7 \\
+Burst & CPU only & 56 & 55.73 & 2.873 & 0.0 \\
+Burst & Forward split & 56 & 55.75 & 2.866 & 9.6 \\
+Burst & Reverse split & 72 & 72.34 & 1.327 & 58.7 \\
+Load-Shift & CPU only & 40 & 40.18 & 1.763 & 0.0 \\
+Load-Shift & Forward split & 40 & 40.17 & 1.878 & 5.4 \\
+Load-Shift & Reverse split & 72 & 72.23 & 1.754 & 61.4 \\
+\bottomrule
+\end{tabular}
+
+\par\medskip
+
+\noindent\textbf{Complete TLS at 128 concurrent handshakes}
+\par\smallskip
+\begin{tabular}{lrrrr}
+\toprule
+Simulated RTT (ms) & Path & k TLS/s & p99 (ms) & GPU (\%) \\
+\midrule
+0 & Native OpenSSL & 9.027 & 15.578 & 0.0 \\
+0 & Forward split & 8.870 & 14.433 & 16.2 \\
+0 & Reverse split & 8.921 & 14.888 & 0.0 \\
+1 & Native OpenSSL & 9.075 & 15.706 & 0.0 \\
+1 & Forward split & 8.550 & 16.320 & 8.8 \\
+1 & Reverse split & 9.025 & 14.764 & 0.0 \\
+\bottomrule
+\end{tabular}
+
+\par\medskip
+
+\noindent\textbf{Amdahl estimate with other costs held fixed}
+\par\smallskip
+\begin{tabular}{lrr}
+\toprule
+RTT (ms) & Native negotiation (\%) & Modeled speedup \\
+\midrule
+0 & 0.818 & 1.0049 \\
+1 & 0.597 & 1.0036 \\
+\bottomrule
+\end{tabular}

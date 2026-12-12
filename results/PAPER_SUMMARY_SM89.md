@@ -163,3 +163,5 @@ V6 两核的 Steady / 1、2、5 ms，CPU/SLA 成功吞吐依次为 25.29/25.28�
 | 完整异步 TLS | 128 并发、0/1 ms 模拟 RTT 下，原生服务端协商占比为 0.818% / 0.597%。固定其他成本时，Amdahl 情景估算为 1.0049× / 1.0036×。反向相对原生的配对吞吐为 1.013× / 1.000×，配对 p99 比为 0.942× / 0.940×。正式四档均走反向 CPU 回退（GPU 份额 0.0%）。 | [TLS 逐轮](exp_reverse_split/tier4_v3_tls_handshake.csv) · [TLS 区间及方法](exp_reverse_split/report_tls_sm89.md) |
 
 四核 Release CUDA/cuPQC 的主线回归为 16/16。早先在 GPU 正确性用例中，128 并发的两个槽位各完成 64 条握手。RTX 5090 的后续 V9 复验需单独校准和验证反向卸载边界。 [V9 完整报告](v9_sm89_report.md) · [三期门禁](exp_reverse_split/tier4_v3_tls_ctest.log) · [5090 迁移](../docs/RTX5090_MIGRATION.md)
+
+V9 论文图表给出标量/AVX2 阶段画像、五档闭合对照、5 ms SLA 开放到达和完整 TLS 的 0/1 ms Amdahl 边界。 [Fig 7](figures_sm89/fig7_v9_scalar_avx2_reverse_split.pdf) · [Fig 8](figures_sm89/fig8_v9_open_loop_5ms_and_tls.pdf) · [LaTeX 数表](tables/table_v9_ablation.tex)

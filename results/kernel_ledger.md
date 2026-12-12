@@ -176,3 +176,9 @@ Base `3f072e2` plus V3 working tree. Source and configuration SHA-256 `6cf1cdb69
 - RTX 4070 Ti SUPER（sm_89）Release CUDA/cuPQC 构建完成，`taskset -c 0,2,4,6 ctest --test-dir build-v7-cupqc --output-on-failure` 通过 16/16，包含三组差分、cuPQC、反向闭合与反向 TLS。
 - 保留 Group A 反向拆分、原有 CPU 快路径和正向批处理。V9 归档分别记录协商微基准加速、开放到达达标范围及完整 TLS 的零反向 GPU 命中。 [闭合样本](exp_reverse_split/tier4_v2_closed_overlap.csv) · [开放样本](exp_reverse_split/tier4_v2_open_loop.csv) · [TLS 样本](exp_reverse_split/tier4_v3_tls_handshake.csv)
 - sm_89 阶段归档封板。下一里程碑为 RTX 5090（sm_120）上复验 V9 的反向路由、完整 TLS 实际 GPU 命中与架构交叉点。 [迁移手册](../docs/RTX5090_MIGRATION.md)
+
+## 2026-12-12 · V9 论文图表归档（sm_89）
+
+`--revision v9` 从反向拆分归档读取原始 CSV，生成两张矢量 PDF、360 DPI PNG 和一份 `booktabs` 数表。Fig 7 的 AVX2 阶段与标量取自同测次，五档闭合中的全卸载取自 `9b20f74` 的独立试验。其原始 CSV 逐字节保存在 V9 数据目录，离线生成无需额外分支。Fig 8 区分最高达标发压、成功 GPU 份额与完整 TLS 的原生协商占比。 [Fig 7](figures_sm89/fig7_v9_scalar_avx2_reverse_split.pdf) · [Fig 8](figures_sm89/fig8_v9_open_loop_5ms_and_tls.pdf) · [数表](tables/table_v9_ablation.tex) · [数据索引](v9_sm89_report.md#v9-论文图表)
+
+在固定 Matplotlib 环境和 PDF 时间戳下重绘，Fig 1–6 的 18 个 PDF、PNG、TeX 输出逐字节一致。V9 图表通过 PDF 标签边界和版面检查，四项 Python 测试与固定四核 CTest 16/16 通过。
