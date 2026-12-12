@@ -133,3 +133,14 @@ Base `3f072e2` plus V3 working tree. Source and configuration SHA-256 `6cf1cdb69
 - 系统栈收益使用同库对照。Group B 在 128 并发 TLS 中，裸 cuPQC 到 HyKEM+cuPQC 的成功吞吐从 7,307 升至 9,514 握手/s，p99 从 19.08 降至 12.87 ms。五轮配对吞吐加速为 1.260×（95% CI 1.130–1.382）。两路径的 GPU 卸载份额分别为 100% 和 23.8%，实测收益涵盖 CPU 回退、组批、Graph 和流水的组合。[TLS 对照](v8_sm89_system_tls.csv)
 - 相对纯 CPU，当前明确的收益区间之一是 Group A 的 Burst / 2 ms。HyKEM+cuPQC 的最高七轮达标发压由 24k/s 提升至 40k/s，成功吞吐由 23.53k/s 提升至 40.19k/s，p99 为 1.52 ms。相同组的 Steady / 5 ms 由纯 CPU 达到更高的 88k/s 档位，两条 HyKEM 路径达到 56k/s。[开放到达](v8_sm89_system_open_loop.csv)
 - 自研内核的独立收益是每请求全局工作区比 cuPQC 少 17.3%（ML-KEM-768）和 13.1%（ML-KEM-1024），并在 Group A/B 的 B=1–64 保持更短的孤立核区间。B=128 的三组孤立核由 cuPQC 领先，八流 Eager 对照中自研的同轮聚合吞吐比也均低于 1。论文将同库系统栈收益、内核资源收益和多流实测分别报告。[CUDA Event](v8_sm89_cupqc_events.csv) · [多流 CSV](v8_sm89_gpu_colocation.csv)
+
+## 2026-12-12 · Group A 标量与反向拆分支线
+
+基于 `422d8fd`，RTX 4070 Ti SUPER / sm_89，CUDA 12.8.1，四物理核 `0,2,4,6`。保留 Tier 2/3 的 V3 归档与 Tier 5 的独立全卸载归档。新增标量四档、三路七轮闭合对照和按原判据采集的开放到达。 [完整报告](exp_reverse_split/report_sm89.md)
+
+| 对照 | 实测 | 决策 |
+|---|---|---|
+| liboqs generic → AVX2 | B=128 的 CPU ML-KEM 由 846.8 降至 200.4 µs（4.23×），X25519 服务时间占比 55.7% → 81.3%。 [标量](exp_reverse_split/tier1_scalar_cpu.csv) · [同日 AVX2](exp_reverse_split/tier4_closed_overlap.csv) | 保留标量对照，报告阶段占比 |
+| CPU / 正向 → 反向拆分 | 反向对 CPU 的双指标置信交叉为 B=64，p50/吞吐 1.507×/1.495×。相对正向首次在 B=32 交叉。B=128 反向 p50 931.8 µs，吞吐 132.85k req/s。内核 70 REG，STACK/LOCAL 和 LDL/STL 为 0。 [闭合](exp_reverse_split/tier4_closed_overlap.csv) | 保留独立分支及闭合证据 |
+| 正向 SLA → 反向 SLA | Steady 2/5 ms 最高达标发压 72k/s，反向 GPU 成功份额 21.2%/22.6%。Burst 5 ms 反向 24k/s，CPU 和正向 72k/s。 [开放](exp_reverse_split/tier4_open_loop.csv) | 保留实验接入和原 SLA 判据，报告适用负载 |
+| 正确性与回退 | 标量、AVX2 各通过 15/15 CTest，含双槽、毒化、差分、HKDF、清零和 100 次新鲜回放，验证 GPU 路由与 CPU 回退。 | 保留两个回归门禁 |

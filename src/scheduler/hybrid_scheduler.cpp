@@ -1,4 +1,5 @@
 #include "hykem/scheduler.hpp"
+#include "hykem/reverse_split.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -153,6 +154,7 @@ struct HybridScheduler::State {
         std::optional<ServerResult> result;
         Bytes ecdhe_public;
         SecretBytes ecdhe_secret;
+        std::optional<KemEncapsulation> kem;
     };
     struct GpuOutput {
         Bytes ciphertexts;
@@ -167,12 +169,14 @@ struct HybridScheduler::State {
         bool cpu_posted = false;
     };
 
-    State(CpuWorkers& pool, GpuBackend* device, CostModel table, SchedulerOptions options)
-        : workers(pool), gpu(device), model(std::move(table)), cfg(options),
+    State(CpuWorkers& pool, GpuBackend* device, CostModel table, SchedulerOptions options,
+          ReverseSplitBackend* reverse_device)
+        : workers(pool), gpu(device), reverse(reverse_device), model(std::move(table)), cfg(options),
           signal(options.cooperative ? std::make_shared<WorkSignal>() : nullptr) {
         check_model(model);
         policy_name(cfg.policy);
-        if ((cfg.policy != SchedulingPolicy::cpu_avx2_mt && !gpu) ||
+        if ((cfg.policy != SchedulingPolicy::cpu_avx2_mt && !gpu && !reverse) ||
+            (reverse && (gpu || cfg.policy != SchedulingPolicy::sla_hybrid)) ||
             cfg.max_in_flight == 0 || cfg.max_in_flight > flights.size() || (raw() && cfg.max_in_flight != 1) ||
             cfg.p99_sla_us == 0 || cfg.max_wait_us > cfg.p99_sla_us || cfg.cpu_quantum == 0 ||
             cfg.max_queued == 0 || cfg.poll_us == 0 || cfg.cpu_batch == 0 || cfg.min_gpu_batch == 0 ||
@@ -193,6 +197,12 @@ struct HybridScheduler::State {
                 return batch.batch >= cfg.min_gpu_batch && gpu_cost(batch) <= max_gpu_us;
             });
         }
+    }
+
+    Group gpu_group() const { return reverse ? Group::x25519_mlkem768 : gpu->group(); }
+    bool ready(GpuRequest token) const { return reverse ? reverse->batch_ready(token) : gpu->batch_ready(token); }
+    bool cleaned(GpuRequest token) const {
+        return reverse ? reverse->cleanup_ready(token) : gpu->cleanup_ready(token);
     }
 
     bool raw() const { return cfg.policy == SchedulingPolicy::raw_cupqc_fixed; }
@@ -288,11 +298,14 @@ struct HybridScheduler::State {
 
     void post(const std::shared_ptr<Flight>& flight, bool offloaded) {
         const auto count = static_cast<unsigned>(flight->jobs.size());
-        const auto execute = [flight, offloaded, signal = signal](unsigned first, unsigned last) {
+        const auto execute = [flight, offloaded, reverse = reverse != nullptr, signal = signal](unsigned first, unsigned last) {
             for (auto i = first; i < last; ++i) {
                 auto& job = *flight->jobs[i];
                 try {
-                    if (offloaded) {
+                    if (offloaded && reverse) {
+                        const auto end = job.share.begin() + mlkem768_ek_bytes;
+                        job.kem = kem_encaps(job.group, Backend::liboqs, Bytes(job.share.begin(), end));
+                    } else if (offloaded) {
                         const auto& definition = spec(job.group);
                         const auto first = job.share.begin() + (definition.kem_first ? definition.kem_public_bytes : 0);
                         Bytes peer(first, first + definition.ecdhe_share_bytes);
@@ -334,17 +347,21 @@ struct HybridScheduler::State {
 
     void gpu_submit(unsigned count) {
         auto flight = take(queue, count);
-        const auto& definition = spec(gpu->group());
+        const auto& definition = spec(gpu_group());
+        const auto width = reverse ? x25519_bytes : definition.kem_public_bytes;
+        const auto offset = reverse ? definition.kem_public_bytes : (definition.kem_first ? 0 : definition.ecdhe_share_bytes);
         Bytes keys;
-        keys.reserve(count * definition.kem_public_bytes);
+        keys.reserve(count * width);
         for (const auto& job : flight->jobs) {
-            const auto first = job->share.begin() + (definition.kem_first ? 0 : definition.ecdhe_share_bytes);
-            keys.insert(keys.end(), first, first + definition.kem_public_bytes);
+            const auto first = job->share.begin() + offset;
+            keys.insert(keys.end(), first, first + width);
         }
         // The common ABI rejects malformed encapsulation keys before launch.
         try {
-            flight->token = gpu->submit_batch(flight->jobs.front()->id, keys.data(), keys.size(), count,
-                                              raw() ? GpuExecution::eager : GpuExecution::graph);
+            const auto id = flight->jobs.front()->id;
+            flight->token = reverse ? reverse->submit(id, keys)
+                                     : gpu->submit_batch(id, keys.data(), keys.size(), count,
+                                                         raw() ? GpuExecution::eager : GpuExecution::graph);
         } catch (const std::invalid_argument&) {
             if (raw()) {
                 dequeued(count);
@@ -364,8 +381,9 @@ struct HybridScheduler::State {
         accounting.peak_in_flight = std::max<std::size_t>(accounting.peak_in_flight, active_gpu());
         if (!raw()) post(flight, true);
         if (signal) {
-            gpu->notify_batch(*flight->token, [](void* context) { static_cast<WorkSignal*>(context)->notify(); },
-                              signal.get());
+            const auto callback = [](void* context) { static_cast<WorkSignal*>(context)->notify(); };
+            if (reverse) reverse->notify_batch(*flight->token, callback, signal.get());
+            else gpu->notify_batch(*flight->token, callback, signal.get());
             notifications = true;
         }
     }
@@ -390,6 +408,26 @@ struct HybridScheduler::State {
         }
     }
 
+    void finish_reverse_results(Flight& flight) {
+        X25519BatchOutput output(static_cast<unsigned>(flight.jobs.size()));
+        reverse->wait(*flight.token, output);
+        for (std::size_t i = 0; i < flight.jobs.size(); ++i) {
+            auto& job = *flight.jobs[i];
+            if (!job.kem || !output.accepted(i)) continue;
+            try {
+                SecretBytes ec(x25519_bytes);
+                std::memcpy(ec.data(), output.secrets.data() + i * x25519_bytes, x25519_bytes);
+                auto combined = combine_shared_secret(job.group, ec, job.kem->shared_secret);
+                auto derived = derive_hybrid_key(combined);
+                const auto* pub = output.public_keys.data() + i * x25519_bytes;
+                auto encoded = encode_share(job.group, ShareRole::server, Bytes(pub, pub + x25519_bytes),
+                                            job.kem->ciphertext);
+                job.result = ServerResult{std::move(encoded), std::move(combined), std::move(derived)};
+            } catch (...) {}
+            job.kem.reset();
+        }
+    }
+
     bool reap() {
         bool progress = false;
         for (auto it = cpu.begin(); it != cpu.end();) {
@@ -406,19 +444,22 @@ struct HybridScheduler::State {
         for (auto& flight : flights) {
             if (!flight) continue;
             const auto token = *flight->token;
-            if (!flight->consumed && flight->unfinished.load(std::memory_order_acquire) == 0 && gpu->batch_ready(token)) {
-                const auto count = flight->jobs.size();
-                const auto& definition = spec(gpu->group());
-                const auto ct_bytes = definition.kem_ciphertext_bytes;
-                GpuOutput output{Bytes(count * ct_bytes), SecretBytes(count * mlkem768_secret_bytes)};
-                gpu->wait_batch(token, output.ciphertexts.data(), output.ciphertexts.size(),
-                                output.secrets.data(), output.secrets.size());
+            if (!flight->consumed && flight->unfinished.load(std::memory_order_acquire) == 0 && ready(token)) {
+                if (reverse) {
+                    finish_reverse_results(*flight);
+                } else {
+                    const auto count = flight->jobs.size();
+                    const auto ct_bytes = spec(gpu_group()).kem_ciphertext_bytes;
+                    GpuOutput output{Bytes(count * ct_bytes), SecretBytes(count * mlkem768_secret_bytes)};
+                    gpu->wait_batch(token, output.ciphertexts.data(), output.ciphertexts.size(),
+                                    output.secrets.data(), output.secrets.size());
+                    if (raw()) flight->serial_output.emplace(std::move(output));
+                    else finish_gpu_results(*flight, output);
+                }
                 flight->consumed = true;
-                if (raw()) flight->serial_output.emplace(std::move(output));
-                else finish_gpu_results(*flight, output);
                 progress = true;
             }
-            if (flight->consumed && (flight->cpu_posted || gpu->cleanup_ready(token))) {
+            if (flight->consumed && (flight->cpu_posted || cleaned(token))) {
                 if (raw()) {
                     // The fixed Eager control starts CPU work after the GPU and
                     // wipe complete, and retires it before taking another batch.
@@ -439,14 +480,14 @@ struct HybridScheduler::State {
     }
 
     bool gpu_available() const {
-        if (!gpu || active_gpu() >= cfg.max_in_flight) return false;
+        if ((!gpu && !reverse) || active_gpu() >= cfg.max_in_flight) return false;
         // A consumed flight still owns its generation until cleanup and
         // publication. Avoid acquiring that slot before reap() releases it.
         return std::none_of(flights.begin(), flights.end(), [](const auto& f) { return f && f->consumed; });
     }
 
     unsigned eligible_prefix() const {
-        const auto group = gpu->group();
+        const auto group = gpu_group();
         const auto wire_bytes = spec(group).client_share_bytes;
         unsigned count = 0;
         for (const auto& job : queue) {
@@ -510,6 +551,11 @@ struct HybridScheduler::State {
     }
 
     void drain_gpu() {
+        if (reverse) {
+            reverse->drain();
+            notifications = false;
+            return;
+        }
         if (notifications) {
             notifications = false;
             gpu->drain_notifications();
@@ -519,6 +565,7 @@ struct HybridScheduler::State {
 
     CpuWorkers& workers;
     GpuBackend* gpu;
+    ReverseSplitBackend* reverse;
     CostModel model;
     SchedulerOptions cfg;
     const std::shared_ptr<WorkSignal> signal;
@@ -541,8 +588,9 @@ struct HybridScheduler::State {
     RequestId next_id = 0;
 };
 
-HybridScheduler::HybridScheduler(CpuWorkers& workers, GpuBackend* gpu, CostModel model, SchedulerOptions options)
-    : state_(std::make_unique<State>(workers, gpu, std::move(model), options)) {}
+HybridScheduler::HybridScheduler(CpuWorkers& workers, GpuBackend* gpu, CostModel model, SchedulerOptions options,
+                                 ReverseSplitBackend* reverse)
+    : state_(std::make_unique<State>(workers, gpu, std::move(model), options, reverse)) {}
 
 HybridScheduler::~HybridScheduler() {
     // Explicit drain publishes outstanding results. Destruction discards
@@ -551,7 +599,7 @@ HybridScheduler::~HybridScheduler() {
         try { state_->workers.drain(); } catch (...) {}
     }
     for (auto& flight : state_->flights) {
-        if (!flight || flight->consumed) continue;
+        if (state_->reverse || !flight || flight->consumed) continue;
         try {
             Bytes ct(flight->jobs.size() * spec(state_->gpu->group()).kem_ciphertext_bytes);
             SecretBytes ss(flight->jobs.size() * mlkem768_secret_bytes);
@@ -571,7 +619,7 @@ RequestId HybridScheduler::submit(Group group, Bytes share, SchedulerTime planne
     const auto now = SchedulerClock::now();
     if (planned > now) throw std::invalid_argument("arrival is in the future");
     auto job = std::make_unique<State::Job>(State::Job{++s.next_id, group, std::move(share), planned, now,
-                                                      {}, std::move(callback), false, {}, {}, SecretBytes()});
+                                                      {}, std::move(callback), false, {}, {}, SecretBytes(), {}});
     const auto id = job->id;
     if (s.signal) {
         if (s.pending_count.load(std::memory_order_relaxed) >= s.cfg.max_queued) {

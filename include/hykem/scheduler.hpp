@@ -71,11 +71,14 @@ struct SchedulerStats {
 // each callback runs on the worker that retires its request. Drain and
 // destruction require quiescent callers. The pool and GPU must outlive it.
 // raw_cupqc_fixed takes an eager-only cuPQC backend and max_in_flight = 1.
+class ReverseSplitBackend;
+
 class HybridScheduler {
 public:
     using Callback = std::function<void(ScheduledResult)>;
 
-    HybridScheduler(CpuWorkers& workers, GpuBackend* gpu, CostModel model, SchedulerOptions options);
+    HybridScheduler(CpuWorkers& workers, GpuBackend* gpu, CostModel model, SchedulerOptions options,
+                    ReverseSplitBackend* reverse = nullptr);
     ~HybridScheduler();
     HybridScheduler(const HybridScheduler&) = delete;
     HybridScheduler& operator=(const HybridScheduler&) = delete;
