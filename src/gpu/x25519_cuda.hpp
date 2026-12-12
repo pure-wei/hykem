@@ -3,7 +3,7 @@
 #include "gpu_internal.hpp"
 
 namespace hykem {
-enum class X25519Implementation { v1, int32, ladder2, ladder4_fast };
+enum class X25519Implementation { v1, int32, ladder2, ladder4_fast, ladder4_spread };
 }
 
 namespace hykem::gpu_detail {

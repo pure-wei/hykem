@@ -144,3 +144,17 @@ Base `3f072e2` plus V3 working tree. Source and configuration SHA-256 `6cf1cdb69
 | CPU / 正向 → 反向拆分 | 反向对 CPU 的双指标置信交叉为 B=64，p50/吞吐 1.507×/1.495×。相对正向首次在 B=32 交叉。B=128 反向 p50 931.8 µs，吞吐 132.85k req/s。内核 70 REG，STACK/LOCAL 和 LDL/STL 为 0。 [闭合](exp_reverse_split/tier4_closed_overlap.csv) | 保留独立分支及闭合证据 |
 | 正向 SLA → 反向 SLA | Steady 2/5 ms 最高达标发压 72k/s，反向 GPU 成功份额 21.2%/22.6%。Burst 5 ms 反向 24k/s，CPU 和正向 72k/s。 [开放](exp_reverse_split/tier4_open_loop.csv) | 保留实验接入和原 SLA 判据，报告适用负载 |
 | 正确性与回退 | 标量、AVX2 各通过 15/15 CTest，含双槽、毒化、差分、HKDF、清零和 100 次新鲜回放，验证 GPU 路由与 CPU 回退。 | 保留两个回归门禁 |
+
+## 2026-12-12 · Group A 反向拆分二期
+
+基于 `7030bc5`，RTX 4070 Ti SUPER / sm_89，CUDA 12.8.1，固定四物理核 `0,2,4,6`。各步骤 CTest 15/15。两种 X25519 布局均为 STACK/LOCAL 0，SASS 无 LDL/STL。 [二期报告](exp_reverse_split/report_sm89.md#二期实测--2026-12-12)
+
+| 对照 | 实测 | 决策 |
+|---|---|---|
+| 旧反向准入 → 只提交已凑齐的大批 | 一期 Burst / 2 ms / 24k/s，GPU 提交约 9.9%、成功份额 0%。Load-Shift / 5 ms / 12k/s 在零 GPU 提交下的接入 p99 从旧档 1,937.3 µs 降到原代码复跑的 201.4 µs。 [原代码复跑](exp_reverse_split/step1_baseline_recheck.csv) · [快速修复](exp_reverse_split/step1_open_loop_fix.csv) | 队深不足、预算不足或槽位忙时立即尝试 CPU 派发 |
+| packed → spread | B=128 隔离 kernel p50 同为 316.4 µs。packed 为 70 REG，spread 为 80 REG。 [隔离 Event](exp_reverse_split/step2_x25519_events.csv) | 正式路径保留 packed |
+| 内联 → 四核收尾 | B=64 配对批 p50 增加 3.38%。B=128 的 p50 下降 4.44%，p99 增加 5.69%。 [HKDF 消融](exp_reverse_split/step3_hkdf_ablation.csv) | 保留内联 |
+| 一期 → 二期闭合 | B=128 批 p50 931.8 → 587.9 µs，kernel 702.9 → 348.9 µs。跨测次 p50 加速区间包含 1×。二期同轮反向对 CPU/正向的双指标交叉分别为 B=64/B=32。 [闭合](exp_reverse_split/tier4_v2_closed_overlap.csv) | 保留同轮置信区间和独立轮次范围 |
+| 反向预算预留与最小批量 | 使用 2,000 µs 预留、最小批量 48，逐场景/SLA 启动的九组正式测试中，5 ms 的 Steady、Burst、Load-Shift 达到 88、72、72k/s，四项绝对发压门槛均达到。严格同日 CPU 对照达 7/9；落后两组均为零 GPU，在重复中分别反转与持平。 [正式开放](exp_reverse_split/tier4_v2_open_loop.csv) · [回退复跑](exp_reverse_split/step4_cpu_fallback_recheck.csv) | 保留实验默认与全部门限消融，未确认逐组一致领先 CPU |
+
+二期证据回填 V1–V8 的对应章节与论文总表。后续按 `hykem_agent_bootstrap.md` 中的归档规则追加有日期的数据和门禁来源。

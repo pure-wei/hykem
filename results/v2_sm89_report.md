@@ -79,3 +79,7 @@ BlockingSync 用于提交之后的等待。Eager 和 Graph 的 ECDHE 先于 wait
 冻结矩阵内没有观察到同时在 p50 与吞吐反超 CPU 的卸载交叉点。 B=128 的延迟加速比为 0.932×，吞吐为 0.948×。
 
 逐项配对结果和保留/回退证据见 [kernel ledger](kernel_ledger.md)。
+
+## 后续证据 · 2026-12-12 · CUDA Graph 分段计时
+
+二期将 GPU X25519 的隔离 Event 和闭合配对分开归档。B=128 packed 隔离 kernel p50 为 316.4 µs，完整链路的 kernel 轮均值中位数为 348.9 µs。spread 布局同档为 316.4 µs，未改变正式布局。 [反向拆分二期报告](exp_reverse_split/report_sm89.md#二期实测--2026-12-12)

@@ -29,7 +29,7 @@ struct Config {
     std::string affinity;
     std::vector<unsigned> rates, slas;
     SchedulerOptions scheduler{};
-    unsigned p256_two_core_2ms_gpu_reserve_us;
+    unsigned p256_two_core_2ms_gpu_reserve_us, reverse_min_gpu_batch, reverse_gpu_reserve_us;
     unsigned duration, rounds, seed, key_pool, burst_period, burst_on, sample_interval;
     double burst_peak, shift_low, shift_high_fraction, growth_limit, min_success, max_timeout;
 };
@@ -115,6 +115,8 @@ Config load_config(const std::string& path, Group group) {
     c.scheduler.max_wait_us = f.integer("max_wait_us");
     c.scheduler.fixed_batch = f.integer("fixed_batch");
     c.scheduler.min_gpu_batch = f.integer("min_gpu_batch");
+    c.reverse_min_gpu_batch = f.integer("reverse_min_gpu_batch", 48);
+    if (c.reverse_min_gpu_batch < 32) throw std::invalid_argument("reverse_min_gpu_batch must be at least 32");
     c.scheduler.cpu_batch = f.integer("cpu_batch");
     c.scheduler.cpu_quantum = f.integer("cpu_quantum");
     c.scheduler.max_queued = f.integer("max_queued");
@@ -122,6 +124,7 @@ Config load_config(const std::string& path, Group group) {
     c.scheduler.poll_us = f.integer("poll_us");
     c.scheduler.gpu_contention_weight = f.number("gpu_contention_weight");
     c.scheduler.gpu_reserve_us = f.integer("gpu_reserve_us", 1000);
+    c.reverse_gpu_reserve_us = f.integer("reverse_gpu_reserve_us", 2000);
     c.p256_two_core_2ms_gpu_reserve_us = f.integer("p256_two_core_2ms_gpu_reserve_us", c.scheduler.gpu_reserve_us);
     c.scheduler.planning_sla_us = f.integer("planning_sla_us", 0);
     const auto p256_planning_sla = f.integer("p256_planning_sla_us", c.scheduler.planning_sla_us);
@@ -214,6 +217,10 @@ void run(CpuWorkers& workers, GpuBackend& gpu, ReverseSplitBackend* reverse, con
     auto opts = cfg.scheduler;
     opts.policy = treatment.policy;
     opts.p99_sla_us = sla;
+    if (treatment.reverse) {
+        opts.min_gpu_batch = cfg.reverse_min_gpu_batch;
+        opts.gpu_reserve_us = std::max(opts.gpu_reserve_us, cfg.reverse_gpu_reserve_us);
+    }
     if (opts.policy == SchedulingPolicy::raw_cupqc_fixed) opts.max_in_flight = 1;
     if (group == Group::p256_mlkem768 && workers.size() == 2 && sla == 2000 &&
         opts.policy == SchedulingPolicy::sla_hybrid) {
@@ -476,13 +483,13 @@ int main(int argc, char** argv) {
                   "gpu_offload_ratio,gpu_success_ratio,gpu_batches,peak_gpu_in_flight,peak_queue,late_backlog_growth,"
                   "stable,sustainable,submit_lag_p50_us,submit_lag_p99_us,submit_lag_max_us,queue_p99_us";
         if (record_group) output << ",group";
-        if (cupqc_model) output << ",cpu_affinity";
+        if (cupqc_model || reverse_model) output << ",cpu_affinity";
         output << '\n';
         if (trace_file.is_open()) {
             trace_file << "scenario,policy,target_rate,sla_us,round,sequence,planned_us,"
                           "accepted_us,submit_lag_us,dispatched_us,completed_us,status,gpu";
             if (record_group) trace_file << ",group";
-            if (cupqc_model) trace_file << ",cpu_affinity";
+            if (cupqc_model || reverse_model) trace_file << ",cpu_affinity";
             trace_file << '\n';
         }
         const auto round_count = system_stack ? 7u : cfg.rounds;
@@ -498,7 +505,7 @@ int main(int argc, char** argv) {
                             auto& backend = treatment.policy == raw_fixed ? *raw_cupqc :
                                 (treatment.implementation == GpuImplementation::cupqc_async ? *cupqc : gpu);
                             run(workers,backend,reverse ? &*reverse : nullptr,treatment,cfg,keys,trace,scenario,rate,sla,round,output,
-                                trace_file.is_open() ? &trace_file : nullptr,record_group,cupqc_model.has_value());
+                                trace_file.is_open() ? &trace_file : nullptr,record_group,cupqc_model.has_value() || reverse_model.has_value());
                         }
                     }
                 }

@@ -137,6 +137,10 @@ V6 两核的 Steady / 1、2、5 ms，CPU/SLA 成功吞吐依次为 25.29/25.28�
 
 复现环境、物理核选择和开启计数器的命令见迁移手册。归档保留 `sm_89` 主表，5090 的数据以新架构标签保存。 [迁移手册](../docs/RTX5090_MIGRATION.md) · [自动化套件](../scripts/run_arch_suite.py) · [Fig 1–6 文件与 CSV 索引](../README.md#论文图表与原始数据)
 
+## 后续实验 · Group A 反向拆分
+
+二期加入标量 CPU、AVX2 CPU、正向拆分、反向拆分和全卸载的五档总表。反向拆分相对纯 CPU 的双指标交叉点仍是 B=64，相对正向拆分为 B=32。B=128 的二期 p50 为 587.9 µs，GPU X25519 的闭合阶段为 348.9 µs。开放到达的反向方案在 5 ms 时分别达到 Steady 88、Burst 72、Load-Shift 72k/s。正式九组中 7/9 组达到或超过同日 CPU。 [二期总表](exp_reverse_split/report_sm89.md#二期实测--2026-12-12) · [闭合 CSV](exp_reverse_split/tier4_v2_closed_overlap.csv) · [开放 CSV](exp_reverse_split/tier4_v2_open_loop.csv)
+
 ## 按版本追溯
 
 | 版本 | 实验提交 | 报告及论文定位 |

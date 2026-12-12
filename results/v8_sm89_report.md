@@ -190,3 +190,7 @@ Fig 5 的四个端到端面板使用 V8 对应三方对照，Fig 6 的系统消�
 - Fig 5 为紧凑工作区和 CUDA Event 前后对照，含八流摘要。[PDF](figures_sm89/fig5_cupqc_comparison.pdf) · [PNG](figures_sm89/fig5_cupqc_comparison.png) · [LaTeX](figures_sm89/fig5_cupqc_comparison.tex)
 - Fig 6 为四方系统消融、多流配对吞吐与 p99、RTT 完整握手。[PDF](figures_sm89/fig6_system_stack_and_rtt.pdf) · [PNG](figures_sm89/fig6_system_stack_and_rtt.png) · [LaTeX](figures_sm89/fig6_system_stack_and_rtt.tex)
 - 目标机装有兼容 cuPQC SDK 后，一键套件会重校准并生成 Fig 1–6。[运行器](../scripts/run_arch_suite.py) · [RTX 5090 迁移手册](../docs/RTX5090_MIGRATION.md)
+
+## 后续证据 · 2026-12-12 · 五档消融与开放到达
+
+五档合表已纳入反向拆分二期。B=128 反向 p50 从一期 931.8 µs 降至 587.9 µs，两次采集的独立置信区间包含 1×。四核 HKDF 并行的 p99 回归使正式收尾继续采用内联。开放到达正式九组中，5 ms 的 Steady、Burst、Load-Shift 反向档分别到达 88、72、72k/s。严格逐组对比，7/9 组达到或超过同日 CPU。 [反向拆分二期报告](exp_reverse_split/report_sm89.md#二期实测--2026-12-12)

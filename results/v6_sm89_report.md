@@ -284,3 +284,7 @@ python3 scripts/run_arch_suite.py --arch sm_120 --cpus 0,2,4,6 --cuda-architectu
 [Timing JSON](v6_dudect_sm89.json) · [Timing CSV](v6_dudect_sm89.csv) · [CUDA audit](v6_constant_time_audit.md) · [Paper figures](figures_sm89/)
 
 [Physical CPU budgets](v6_sm89_core_budgets.csv)
+
+## 后续证据 · 2026-12-12 · 反向分支的独立门禁
+
+两种 X25519 布局与 OpenSSL 做了字节级差分、毒化和清零检查。两布局的 STACK、LOCAL 与 LDL/STL 为零，packed 为 70 REG、spread 为 80 REG。二期闭合和调度器回归随全部 15 项 CTest 通过。 [反向拆分二期报告](exp_reverse_split/report_sm89.md#二期实测--2026-12-12)

@@ -182,3 +182,7 @@ Medians over five interleaved rounds, including certificate, exporter and applic
 
 [events CSV](v7_sm89_cupqc_events.csv) · [overlap CSV](v7_sm89_cupqc_overlap.csv) · [open_loop CSV](v7_sm89_cupqc_open_loop.csv) · [tls CSV](v7_sm89_cupqc_tls.csv)
 [cuPQC resource log](v7_sm89_cupqc_cuda_resources.log)
+
+## 后续证据 · 2026-12-12 · 后端对照的范围
+
+二期比较 CPU、生产正向 cuda_v2 和反向拆分，并用相同闭合轮次重校两种 SLA 路径。反向结果的 GPU 阶段是 X25519，cuPQC 与自研 ML-KEM 的历史对照仍使用本报告的 V7 CSV。 [反向拆分二期报告](exp_reverse_split/report_sm89.md#二期实测--2026-12-12)

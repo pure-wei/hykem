@@ -409,10 +409,13 @@ __device__ __forceinline__ Projective ladder4(const unsigned char* scalar, Field
     return n;
 }
 
-__global__ __launch_bounds__(block, 14) void x25519_ladder4_fast(X25519Args args) {
+template<bool spread>
+__global__ __launch_bounds__((spread ? 32 : block), 14) void x25519_ladder4_fast(X25519Args args) {
     const unsigned thread = blockIdx.x * blockDim.x + threadIdx.x;
-    const unsigned item = thread / 8;
-    const bool active = item < *args.actual;
+    // Spread one request across each block to use more SMs at small grids.
+    // The participating lanes and the assignment of the two ladders are public.
+    const unsigned item = spread ? blockIdx.x : thread / 8;
+    const bool active = item < *args.actual && (!spread || threadIdx.x < 8);
     const auto mask = __ballot_sync(0xffffffffu, active);
     if (!active) return;
     const bool derive = (thread & 4) != 0;
@@ -436,7 +439,10 @@ void launch_x25519_int32(X25519Args args, unsigned grid, cudaStream_t stream, X2
             x25519_ladder2<<<(4 * grid + block - 1) / block, block, 0, stream>>>(args);
             break;
         case X25519Implementation::ladder4_fast:
-            x25519_ladder4_fast<<<(8 * grid + block - 1) / block, block, 0, stream>>>(args);
+            x25519_ladder4_fast<false><<<(8 * grid + block - 1) / block, block, 0, stream>>>(args);
+            break;
+        case X25519Implementation::ladder4_spread:
+            x25519_ladder4_fast<true><<<grid, 32, 0, stream>>>(args);
             break;
         default:
             throw std::invalid_argument("unavailable X25519 implementation");

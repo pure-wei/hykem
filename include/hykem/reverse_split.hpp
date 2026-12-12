@@ -16,13 +16,15 @@ struct X25519BatchOutput {
     bool accepted(std::size_t index) const;
 };
 
+enum class ReverseLayout { packed, spread };
+
 namespace testing { struct ReverseSplitAccess; }
 
 // Group A's X25519-only Graph transport. Tokens and cleanup have the same
 // lifetime as the production ML-KEM transport.
 class ReverseSplitBackend {
 public:
-    explicit ReverseSplitBackend(const std::vector<unsigned>& buckets);
+    explicit ReverseSplitBackend(const std::vector<unsigned>& buckets, ReverseLayout layout = ReverseLayout::packed);
     ~ReverseSplitBackend();
 
     GpuRequest submit(std::uint64_t id, const Bytes& peers);

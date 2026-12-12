@@ -155,3 +155,7 @@ python3 scripts/run_arch_suite.py --arch sm_120 --cpus 0,2,4,6 --bootstrap
 # Optional dual-architecture binary with the same sm_120 measurements
 python3 scripts/run_arch_suite.py --arch sm_120 --cpus 0,2,4,6 --cuda-architectures '89;120'
 ```
+
+## 后续证据 · 2026-12-12 · 三组横向结果的适用范围
+
+反向拆分二期的范围为 Group A，闭合、开放到达和字节级差分均保持该组协议口径。这里的 Group B/C 与 TLS 迁移保持原始测次。 [反向拆分二期报告](exp_reverse_split/report_sm89.md#二期实测--2026-12-12)

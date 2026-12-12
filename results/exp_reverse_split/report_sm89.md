@@ -75,7 +75,7 @@ Tier 1 的描述性比值用同日 CPU p50 除以标量 p50。Tier 3 用 V3 同�
 
 两个构建各通过 **15/15 CTest**。新增门禁覆盖全部七桶与 3/17/65 尾批、OpenSSL X25519 差分、OpenSSL/liboqs 密文与秘密差分、客户端 HKDF、输出毒化、主机与设备清零、双槽乱序消费、过期 token、100 次新鲜回放、低阶点及调度器 GPU / CPU 回退。独立的闭合验证走同一计时实现，回传结果由 OpenSSL 客户端验证。`cuobjdump` 对 `x25519_ladder4_fast` 报告 **70 REG，STACK/LOCAL/SHARED 0 B**，对应 SASS 无 LDL/STL。 [门禁源码](../../tests/test_reverse_split.cpp)
 
-用 CUDA 12.8、`-DCMAKE_CUDA_ARCHITECTURES=89 -DHYKEM_TEST_CUDA=ON` 构建两份 Release。标量构建的 `liboqs_DIR` 指向单独安装的 generic liboqs，其余 SDK、OpenSSL 和测试证书使用同一配置。下列命令假设两份构建目录为 `build-reverse` 和 `build-scalar`。
+一期代码使用 `7030bc5`。用 CUDA 12.8、`-DCMAKE_CUDA_ARCHITECTURES=89 -DHYKEM_TEST_CUDA=ON` 构建两份 Release。标量构建的 `liboqs_DIR` 指向单独安装的 generic liboqs，其余 SDK、OpenSSL 和测试证书使用同一配置。下列命令假设两份构建目录为 `build-reverse` 和 `build-scalar`。
 
 ```bash
 set -e
@@ -91,9 +91,148 @@ awk 'FNR!=1 || NR==1' "$tmp"/scalar-{16,32,64,128}.csv > "$data/tier1_scalar_cpu
 taskset -c 0,2,4,6 build-reverse/bench_hybrid_overlap --backend cuda_v2 --reverse-split \
   --output "$data/tier4_closed_overlap.csv"
 python3 scripts/calibrate_v3_costs.py --arch sm_89 --backend reverse_split \
-  --input "$data/tier4_closed_overlap.csv" --output configs/cost_model_sm89_reverse.yaml
+  --input "$data/tier4_closed_overlap.csv" --output "$tmp/reverse-i.yaml"
 python3 scripts/calibrate_v3_costs.py --arch sm_89 --backend cuda_v2 \
   --input "$data/tier4_closed_overlap.csv" --output "$tmp/forward.yaml"
 taskset -c 0,2,4,6 build-reverse/bench_open_loop --group X25519MLKEM768 --model "$tmp/forward.yaml" \
-  --reverse-model configs/cost_model_sm89_reverse.yaml --output "$data/tier4_open_loop.csv"
+  --reverse-model "$tmp/reverse-i.yaml" --output "$data/tier4_open_loop.csv"
+```
+
+## 二期实测 · 2026-12-12
+
+继续使用 RTX 4070 Ti SUPER、固定 `0,2,4,6`、相同的七轮闭合与三轮开放到达判据。二期基于 `7030bc5`。上面的表格保留一期实测。二期只测 Group A。
+
+### 1. 到达延迟与准入修复
+
+原 SLA 调度已有直接 CPU 回退。旧 Load-Shift / 5 ms / 12k/s 的实际 GPU **提交份额和成功份额均为 0%**，但上报前的 `submit_lag_p99_us` 已达 1,937.3 µs，构成 2,281.2 µs 的端到端尾部主要区间。用原代码原配置重跑时，该提交延迟为 201.4 µs，端到端 502.4 µs。这两组数据支持主机接入波动，未复现固定凑批等待。另一方面，旧 Burst / 2 ms / 24k/s 的 GPU 提交份额中位数为 9.9%，成功份额 0%，超时份额 9.9%，存在实际卸载超时。 [一期开放](tier4_open_loop.csv) · [原代码复跑](step1_baseline_recheck.csv)
+
+第一步的反向路径只检查已到达、可立即提交的 ≥32 条请求。队列不足、预算不足或双槽位忙时立即尝试 CPU 派发。已经凑齐的队首在度过分组窗口后也可用尚余的 SLA 预算提交。快速复测沿用一期代价表和 1,000 µs 预留，结果如下。每格为通过轮数 / p99 µs / 成功 GPU 份额。
+
+| 场景 | 发压 | 一期归档反向 | 一期同日复跑反向 | 改准入后反向 |
+|---|---:|---|---|---|
+| Burst / 2 ms | 24k/s | 0/3 / 4516.2 / 0.0% | 3/3 / 813.6 / 20.6% | 3/3 / 791.9 / 2.2% |
+| Burst / 5 ms | 72k/s | 2/3 / 3627.8 / 8.1% | 3/3 / 3916.9 / 9.3% | 3/3 / 3785.5 / 50.1% |
+| Load-Shift / 1 ms | 24k/s | 3/3 / 468.4 / 0.0% | 3/3 / 487.8 / 0.0% | 3/3 / 516.8 / 0.0% |
+| Load-Shift / 2 ms | 24k/s | 0/3 / 4576.4 / 0.0% | 3/3 / 756.6 / 9.5% | 3/3 / 448.6 / 0.0% |
+| Load-Shift / 5 ms | 24k/s | 2/3 / 4185.2 / 3.8% | 3/3 / 748.2 / 9.1% | 3/3 / 568.4 / 0.0% |
+
+快速复测覆盖 Burst 和 Load-Shift、12/24/72k/s、全部三档 SLA。全量重校后，1,000 µs 预留仍在 Burst / 2 ms / 24k/s 产生 GPU 超时，因此保留失败测次，反向路径的默认预留提高到 2,000 µs。1 ms 与 2 ms 直接采用 CPU 快路径。正向路径沿用原预留。 [快速修复复测](step1_open_loop_fix.csv) · [1,000 µs 全量对照](step4_reserve1000_open_loop.csv)
+
+### 2. X25519 隔离 Event
+
+原布局同时发射每请求的两次标量乘，每次四 lane。B=128、64 线程的 packed 布局发射 16 个 block。spread 布局每个 block 只负责一条请求，B=128 发射 128 个 block，两次标量乘仍并行。隔离 Event 每档每布局采集 448 次，顺序交错。
+
+| B | packed kernel p50 / p99 µs | spread kernel p50 / p99 µs | packed Tg p50 µs | spread Tg p50 µs |
+|---:|---:|---:|---:|---:|
+| 16 | 338.9 / 378.2 | 337.9 / 403.1 | 356.1 | 355.0 |
+| 32 | 317.4 / 358.8 | 316.4 / 363.4 | 352.3 | 350.2 |
+| 64 | 317.4 / 379.8 | 316.4 / 369.6 | 362.4 | 357.2 |
+| 128 | 316.4 / 361.5 | 316.4 / 356.2 | 350.9 | 352.3 |
+
+继续使用 packed。一次完整闭合运行中，B=128 的 kernel 轮均值中位数由一期 702.9 降至 **348.9 µs**。一期七轮的前三轮为 344–353 µs，后四轮为 703–983 µs。隔离采样与一期较快轮次同量级，原实现的两次标量乘分配也相同。现有证据能排除串行梯子这一解释，未识别后四轮 GPU Event 抬升的具体来源。两布局 `STACK=0`、`LOCAL=0`，SASS 无 `LDL/STL`，packed 70 REG，spread 80 REG。 [隔离逐样本](step2_x25519_events.csv) · [一期闭合](tier4_closed_overlap.csv)
+
+### 3. HKDF 消融与闭合交叉点
+
+在相同的四核常驻池中比较内联收尾与四核并行收尾。并行版本包括任务分发、拼接、HKDF 和编码。保留条件为配对 p50 净降幅大于 3%，且配对 p99 不增大。
+
+| B | 内联 / 并行收尾墙时 µs | 内联 / 并行批 p50 µs | 配对 p50 降幅 | 配对 p99 降幅 |
+|---:|---:|---:|---:|---:|
+| 64 | 77.7 / 83.7 | 458.3 / 473.0 | -3.38% | -1.67% |
+| 128 | 145.9 / 107.9 | 554.4 / 529.8 | +4.44% | -5.69% |
+
+B=64 的并行收尾墙时增加，B=128 的并行版本改善 p50 但 p99 增加。正式闭合和开放到达继续使用内联收尾。 [HKDF 配对消融](step3_hkdf_ablation.csv)
+
+正式闭合以同轮 p50 比与吞吐比为效应量，用 20,000 次轮级 bootstrap（种子 203）。下表的绝对值顺序为批 p50 µs / p99 µs / 千请求每秒。
+
+| B | CPU | 正向拆分 | 反向二期 | 反向 / CPU p50 加速 | 反向 / CPU 吞吐加速 |
+|---:|---|---|---|---|---|
+| 16 | 261.3 / 418.9 / 57.53 | 336.9 / 631.9 / 44.26 | 394.0 / 540.3 / 37.96 | 0.660× [0.605, 0.664] | 0.660× [0.625, 0.682] |
+| 32 | 425.9 / 650.6 / 71.23 | 511.8 / 740.5 / 59.03 | 436.8 / 584.7 / 71.21 | 0.965× [0.961, 1.015] | 0.993× [0.984, 1.000] |
+| 64 | 766.2 / 1010.4 / 81.06 | 814.8 / 1129.3 / 74.81 | 501.4 / 644.2 / 124.13 | 1.528× [1.496, 1.605] | 1.521× [1.506, 1.612] |
+| 128 | 1446.8 / 1785.8 / 86.38 | 1454.4 / 1884.2 / 85.50 | 587.9 / 822.0 / 213.74 | 2.470× [1.812, 2.484] | 2.460× [1.787, 2.507] |
+
+要求两项 95% CI 的下界均大于 1×，反向相对纯 CPU 的交叉点仍为 **B=64**，相对正向仍为 **B=32**。B=128 的反向 p50 从一期 931.8 降至 587.9 µs，绝对中位数下降 36.9%。一期和二期为独立测次，轮级 bootstrap 的 p50 加速区间为 1.585× [0.751, 1.860]，包含 1×。 [二期闭合逐轮](tier4_v2_closed_overlap.csv)
+
+### 4. 九组开放到达
+
+在 2,000 µs 预留下，32 条门槛的全量对照在 Burst 和 Load-Shift 的 5 ms 档仍只能三轮达标到 12k/s。随后用 12/24/40/56/72k/s、5 ms 复测 48 条与 64 条，两者均在两个场景的 72k/s 三轮达标。48 与 64 条均在跨 SLA 共用进程的完整矩阵中未复现 Burst / 5 ms 的 72k/s。保留两次完整运行。正式表再以 48 条对九组分进程复跑，验证重启进程后每个场景/SLA 的结果。72k/s 的定点结果如下，每格为通过轮数 / p99 µs / 成功 GPU 份额。 [32 条全量对照](step4_min32_open_loop.csv) · [48 条全量对照](step4_min48_full_open_loop.csv) · [64 条全量对照](step4_min64_full_open_loop.csv) · [48 条定点](step4_min48_open_loop.csv) · [64 条定点](step4_min64_open_loop.csv)
+
+| 5 ms 场景 | 48 条 | 64 条 |
+|---|---|---|
+| Burst | 3/3 / 1594.8 / 60.4% | 3/3 / 1406.6 / 55.8% |
+| Load-Shift | 3/3 / 1475.7 / 57.4% | 3/3 / 1436.1 / 57.6% |
+
+正式九组表的每格为最高三轮均达标发压 / 成功吞吐（千请求/s） / p99（ms） / 成功请求的 GPU 份额。二期 CPU、正向和反向共享到达轨迹，正向与反向代价表均来自本轮闭合配对。二期默认最小批量 48、反向预算预留 2,000 µs。每个场景和 SLA 独立运行一个进程，每次完整覆盖八档发压，保留原组内轮换和 SLA 判据。该表按统一流程采集全部九组。
+
+| 场景 | SLA | 二期 CPU | 二期正向 | 一期反向 | 二期反向 |
+|---|---:|---|---|---|---|
+| Steady | 1 ms | 72 / 73.00 / 0.706 / 0.0% | 56 / 56.06 / 0.550 / 0.0% | 56 / 56.09 / 0.581 / 0.0% | 72 / 72.90 / 0.775 / 0.0% |
+| Steady | 2 ms | 72 / 72.88 / 0.665 / 0.0% | 72 / 72.91 / 0.820 / 37.1% | 72 / 73.05 / 1.031 / 21.2% | 72 / 72.91 / 0.668 / 0.0% |
+| Steady | 5 ms | 72 / 73.01 / 0.744 / 0.0% | 88 / 86.72 / 1.976 / 18.0% | 72 / 73.00 / 0.955 / 22.6% | 88 / 87.57 / 1.170 / 5.7% |
+| Burst | 1 ms | 24 / 23.73 / 0.716 / 0.0% | 24 / 23.73 / 0.585 / 0.0% | 24 / 23.73 / 0.784 / 0.0% | 24 / 23.73 / 0.529 / 0.0% |
+| Burst | 2 ms | 40 / 40.17 / 1.591 / 0.0% | 24 / 23.74 / 0.763 / 30.1% | — | 24 / 23.72 / 0.703 / 0.0% |
+| Burst | 5 ms | 56 / 55.73 / 2.873 / 0.0% | 56 / 55.75 / 2.866 / 9.6% | 24 / 23.72 / 4.175 / 11.9% | 72 / 72.34 / 1.327 / 58.7% |
+| Load-Shift | 1 ms | 24 / 23.85 / 0.577 / 0.0% | 24 / 23.84 / 0.584 / 0.0% | 24 / 23.84 / 0.468 / 0.0% | 12 / 11.82 / 0.497 / 0.0% |
+| Load-Shift | 2 ms | 24 / 23.85 / 0.523 / 0.0% | 24 / 23.85 / 0.987 / 18.6% | 12 / 11.82 / 0.440 / 0.0% | 24 / 23.85 / 0.595 / 0.0% |
+| Load-Shift | 5 ms | 40 / 40.18 / 1.763 / 0.0% | 40 / 40.17 / 1.878 / 5.4% | 12 / 11.57 / 2.281 / 0.0% | 72 / 72.23 / 1.754 / 61.4% |
+
+反向二期有 **7/9** 组最高达标档达到或超过同日 CPU，差距在 Burst / 2 ms（24 对 40 k/s）、Load-Shift / 1 ms（12 对 24 k/s）。有 **3/9** 个最高达标档的三轮均有成功 GPU 请求。下列绝对验收按原发压门槛逐项核对。 [二期开放逐轮](tier4_v2_open_loop.csv) · [二期反向代价表](../../configs/cost_model_sm89_reverse.yaml)
+
+| 场景 | 目标 k/s | 达标档 k/s | 结果 |
+|---|---:|---:|---|
+| Burst / 2 ms | 24 | 24 | 达到 |
+| Burst / 5 ms | 72 | 72 | 达到 |
+| Load-Shift / 2 ms | 24 | 24 | 达到 |
+| Load-Shift / 5 ms | 24 | 72 | 达到 |
+
+对正式表中落后的两组做了独立重复。CPU 与反向在两组的各档均无 GPU 提交，均走调度器的 CPU-only 派发。Burst / 2 ms 的最高达标发压从正式测次的 CPU/反向 40/24k/s 变为复跑的 24/40k/s，Load-Shift / 1 ms 则从 24/12k/s 变为 24/24k/s。该重复保留为主机侧波动证据，正式表仍使用统一采集的九组数据。 [零卸载复跑](step4_cpu_fallback_recheck.csv)
+
+### 5. 最终五档数据与路由边界
+
+Tier 1 沿用一期标量实验。Tier 2–4 使用二期同轮闭合数据。Tier 5 沿用独立全卸载归档，使用其自己的 CPU 对照。下表批延迟单位 µs，吞吐单位请求/s。各档跨批比较使用各自七轮绝对中位数。
+
+| Tier | X25519 / ML-KEM-768 | B=16 p50 | B=32 p50 | B=64 p50 | B=128 p50 | B=128 吞吐 |
+|---|---|---:|---:|---:|---:|---:|
+| 1 | CPU / 标量 CPU | 345.7 | 593.9 | 1119.8 | 2182.1 | 58,039 |
+| 2 | CPU / AVX2 CPU | 261.3 | 425.9 | 766.2 | 1446.8 | 86,385 |
+| 3 | CPU / GPU | 336.9 | 511.8 | 814.8 | 1454.4 | 85,500 |
+| 4 | GPU / AVX2 CPU | 394.0 | 436.8 | 501.4 | 587.9 | 213,740 |
+| 5 | GPU / GPU | 460.1 | 601.1 | 549.8 | 977.5 | 112,087 |
+
+本机 B≤16 的闭合批量和 1/2 ms 的开放到达使用 CPU 快路径。正向拆分作为 ML-KEM Graph 的现有对照，在反向 GPU 阶段成本较高的短批量和部分开放到达条件下仍有价值。反向拆分适用于本机已凑齐、deadline 有余量的 Group A 大批，对 CPU 的配对优势从 B=64 得到确认。分支实验当前与三组 TLS 和 cuPQC 旧归档保持各自口径。 [五档数据来源](#五档证据)
+
+二期每步均通过 **15/15 CTest**。覆盖两种 X25519 布局的字节级差分、毒化、尾批、清零，反向调度器的 B=31 CPU 回退、已过分组窗口的大批 GPU 路由以及预算不足回退。两种 HKDF 收尾均与 OpenSSL 客户端验证。静态审计检查两种布局的栈、本地内存和 LDL/STL。
+
+### 二期复现
+
+以下命令使用一期相同的 CUDA 12.8、OpenSSL、liboqs、测试证书和 Release 构建。步骤一的临时配置仅缩小诊断发压网格，正式配置保持原始矩阵。要复现 1,000 µs 全量对照，将 `reverse_gpu_reserve_us 1000` 与 `reverse_min_gpu_batch 32` 加入临时配置并传给 `--config`。要复现 48/64 消融，在临时配置中将 SLA 设为 5,000 µs、发压设为 12/24/40/56/72k/s，再分别设置 `reverse_min_gpu_batch`。
+
+```bash
+set -e
+data=results/exp_reverse_split
+tmp=$(mktemp -d)
+cmake --build build-reverse --parallel
+taskset -c 0,2,4,6 ctest --test-dir build-reverse --output-on-failure
+taskset -c 0,2,4,6 build-reverse/bench_hybrid_overlap --reverse-events --output "$data/step2_x25519_events.csv"
+taskset -c 0,2,4,6 build-reverse/bench_hybrid_overlap --backend cuda_v2 --reverse-split \
+  --compare-reverse-hkdf --output "$data/step3_hkdf_ablation.csv"
+taskset -c 0,2,4,6 build-reverse/bench_hybrid_overlap --backend cuda_v2 --reverse-split \
+  --output "$data/tier4_v2_closed_overlap.csv"
+python3 scripts/calibrate_v3_costs.py --arch sm_89 --backend reverse_split \
+  --input "$data/tier4_v2_closed_overlap.csv" --output configs/cost_model_sm89_reverse.yaml
+python3 scripts/calibrate_v3_costs.py --arch sm_89 --backend cuda_v2 \
+  --input "$data/tier4_v2_closed_overlap.csv" --output "$tmp/forward.yaml"
+outputs=()
+for scenario in Steady Burst Load-Shift; do
+  for sla in 1000 2000 5000; do
+    conf="$tmp/sla-$sla.conf"
+    sed -E "s/^sla_us .*/sla_us $sla/" configs/bench_open_loop.conf > "$conf"
+    output="$tmp/$scenario-$sla.csv"
+    taskset -c 0,2,4,6 build-reverse/bench_open_loop --group X25519MLKEM768 \
+      --scenario "$scenario" --config "$conf" --model "$tmp/forward.yaml" \
+      --reverse-model configs/cost_model_sm89_reverse.yaml --output "$output"
+    outputs+=("$output")
+  done
+done
+awk 'FNR!=1 || NR==1' "${outputs[@]}" > "$data/tier4_v2_open_loop.csv"
 ```

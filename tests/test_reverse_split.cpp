@@ -77,14 +77,15 @@ void verify(ReverseSplitBackend& gpu, GpuRequest token, Fixture& data) {
     }
 }
 
-void scheduler_round(ReverseSplitBackend& gpu, CpuWorkers& workers, bool expect_gpu) {
-    const CostModel table{"test", {{1, 1, 1, 5, 100, 5, 15000, 50}, {4, 1, 1, 5, 100, 5, 15000, 50}}};
-    SchedulerOptions options{SchedulingPolicy::sla_hybrid, 100000, 100000, 4, 1, 1,
-                             2, 32, 2, 20, 0.0};
-    if (!expect_gpu) options.gpu_reserve_us = options.p99_sla_us;
+void scheduler_round(ReverseSplitBackend& gpu, CpuWorkers& workers, unsigned requests, bool expect_gpu, bool tight_budget = false) {
+    const CostModel table{"test", {{1, 1, 1, 5, 100, 5, 15000, 50}, {32, 1, 1, 5, 100, 5, 15000, 50},
+                                   {64, 1, 1, 5, 100, 5, 15000, 50}}};
+    SchedulerOptions options{SchedulingPolicy::sla_hybrid, 100000, 1, 32, 32, 1,
+                             2, 128, 2, 20, 0.0};
+    if (tight_budget) options.gpu_reserve_us = options.p99_sla_us;
     HybridScheduler scheduler(workers, nullptr, table, options, &gpu);
     std::vector<ClientState> clients;
-    std::array<std::optional<ScheduledResult>, 7> completed;
+    std::vector<std::optional<ScheduledResult>> completed(requests);
     for (std::size_t i = 0; i < completed.size(); ++i) {
         clients.push_back(generate_client(group, Backend::openssl));
         auto submitted = clients.back().share;
@@ -137,9 +138,17 @@ int main() {
     require(!output.accepted(0), "accepted low-order input");
     require(testing::ReverseSplitAccess::clean(gpu, bad), "low-order request retained secrets");
 
+    ReverseSplitBackend spread({1, 4, 8, 16, 32, 64, 128}, ReverseLayout::spread);
+    for (unsigned count : {1u, 3u, 16u, 17u, 64u, 65u, 128u}) {
+        auto inputs = fixture(count, random);
+        const auto token = testing::ReverseSplitAccess::submit(spread, count, inputs.peers, inputs.scalars);
+        verify(spread, token, inputs);
+    }
+
     auto cpus = cpu_affinity();
     cpus.resize(std::min<std::size_t>(4, cpus.size()));
     CpuWorkers workers(cpus, 2);
-    scheduler_round(gpu, workers, true);
-    scheduler_round(gpu, workers, false);
+    scheduler_round(gpu, workers, 39, true);
+    scheduler_round(gpu, workers, 31, false);
+    scheduler_round(gpu, workers, 39, false, true);
 }

@@ -228,3 +228,7 @@ python3 scripts/run_arch_suite.py --arch sm_120 --cpus 0,2,4,6 --bootstrap
 # Optional dual-architecture binary with the same sm_120 measurements
 python3 scripts/run_arch_suite.py --arch sm_120 --cpus 0,2,4,6 --cuda-architectures '89;120'
 ```
+
+## 后续证据 · 2026-12-12 · 主机快路径和尾延迟
+
+一期 Load-Shift / 5 ms / 12k/s 的反向请求不提交 GPU，但旧提交延迟 p99 已有 1,937.3 µs。原代码复跑为 201.4 µs。Burst / 2 ms 的失败档则确实提交 GPU 并超时，二期按这两种情况分别核对接入延迟和准入预算。最终零 GPU 快路径的 Burst / 2 ms 重复中，CPU/反向最高达标发压由 40/24k/s 变为 24/40k/s。 [反向拆分二期报告](exp_reverse_split/report_sm89.md#二期实测--2026-12-12)

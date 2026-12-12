@@ -93,7 +93,9 @@ struct Slot {
 }  // namespace
 
 struct ReverseSplitBackend::State {
-    explicit State(const std::vector<unsigned>& sizes) : buckets(sizes) {
+    State(const std::vector<unsigned>& sizes, ReverseLayout layout) : buckets(sizes) {
+        const auto implementation = layout == ReverseLayout::packed ? X25519Implementation::ladder4_fast
+                                                                    : X25519Implementation::ladder4_spread;
         if (buckets.empty() || buckets.front() != 1 || buckets.back() > 65535 ||
             !std::is_sorted(buckets.begin(), buckets.end()) ||
             std::adjacent_find(buckets.begin(), buckets.end()) != buckets.end()) {
@@ -112,7 +114,7 @@ struct ReverseSplitBackend::State {
                         reinterpret_cast<const unsigned*>(slot.in), slot.in + sizeof(unsigned) + x25519_bytes,
                         slot.in + sizeof(unsigned), record_bytes, slot.out + guard_bytes,
                         slot.out + guard_bytes + x25519_bytes, slot.out + slot.flag_offset, record_bytes
-                    }, batch, slot.stream, X25519Implementation::ladder4_fast);
+                    }, batch, slot.stream, implementation);
                     require_cuda(cudaEventRecordWithFlags(slot.kernel_end, slot.stream, cudaEventRecordExternal),
                                  "record Graph X25519 end");
                     require_cuda(cudaStreamEndCapture(slot.stream, &graph), "finish X25519 capture");
@@ -150,8 +152,8 @@ bool X25519BatchOutput::accepted(std::size_t index) const {
     return CRYPTO_memcmp(secrets.data() + index * x25519_bytes, zero.data(), zero.size()) != 0;
 }
 
-ReverseSplitBackend::ReverseSplitBackend(const std::vector<unsigned>& buckets)
-    : state_(std::make_unique<State>(buckets)) {}
+ReverseSplitBackend::ReverseSplitBackend(const std::vector<unsigned>& buckets, ReverseLayout layout)
+    : state_(std::make_unique<State>(buckets, layout)) {}
 ReverseSplitBackend::~ReverseSplitBackend() = default;
 
 GpuRequest ReverseSplitBackend::submit(std::uint64_t id, const Bytes& peers) {

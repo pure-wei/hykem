@@ -176,7 +176,7 @@ struct HybridScheduler::State {
         check_model(model);
         policy_name(cfg.policy);
         if ((cfg.policy != SchedulingPolicy::cpu_avx2_mt && !gpu && !reverse) ||
-            (reverse && (gpu || cfg.policy != SchedulingPolicy::sla_hybrid)) ||
+            (reverse && (gpu || cfg.policy != SchedulingPolicy::sla_hybrid || cfg.min_gpu_batch < 32)) ||
             cfg.max_in_flight == 0 || cfg.max_in_flight > flights.size() || (raw() && cfg.max_in_flight != 1) ||
             cfg.p99_sla_us == 0 || cfg.max_wait_us > cfg.p99_sla_us || cfg.cpu_quantum == 0 ||
             cfg.max_queued == 0 || cfg.poll_us == 0 || cfg.cpu_batch == 0 || cfg.min_gpu_batch == 0 ||
@@ -513,6 +513,18 @@ struct HybridScheduler::State {
         if (cpu_only) return dispatch_cpu();
         const auto age = elapsed(SchedulerClock::now(), queue.front()->planned);
         const auto remaining = planning_sla - age;
+        if (reverse) {
+            // Never hold work to form a reverse batch. A ready prefix can
+            // still go to the GPU after max_wait_us if it has deadline slack.
+            if (queue.size() >= cfg.min_gpu_batch && remaining > cfg.gpu_reserve_us && gpu_available()) {
+                const auto count = choose_gpu_batch(model, cfg, eligible_prefix(), remaining, cpu_active, active_gpu());
+                if (count != 0) {
+                    gpu_submit(count);
+                    return true;
+                }
+            }
+            return dispatch_cpu();
+        }
         const bool within_grouping_window = age < cfg.max_wait_us;
         const bool plan_gpu = cfg.policy == SchedulingPolicy::sla_hybrid && remaining > cfg.gpu_reserve_us &&
                               (within_grouping_window || (cfg.allow_late_ready_gpu_batch &&
