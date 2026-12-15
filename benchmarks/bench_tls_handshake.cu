@@ -19,11 +19,13 @@ using namespace hykem;
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 
-constexpr unsigned worker_count = 4;
+
 constexpr auto deadline = 10s;
 
 
 struct Options {
+    bool budget_suite = false;
+    unsigned worker_count = 4;
     std::string group, model, cupqc_model, reverse_model, output;
     std::string certs = HYKEM_CERT_DIR;
     std::string cpus = "0,2,4,6";
@@ -62,6 +64,7 @@ Options parse_options(int argc, char** argv) {
     Options options;
     for (int i = 1; i < argc; ++i) {
         const std::string flag = argv[i];
+        if (flag == "--budget-suite") { options.budget_suite = true; continue; }
         if (flag == "--ablation") { options.system_stack = options.ablation = true; continue; }
         if (flag == "--system-stack") {
             options.system_stack = true;
@@ -101,6 +104,12 @@ Options parse_options(int argc, char** argv) {
     if (reverse && (options.group != "X25519MLKEM768" || !options.cupqc_model.empty() || options.system_stack)) {
         throw std::invalid_argument("--reverse-model compares only Group A with cuda_v2 forward split");
     }
+    if (options.budget_suite) {
+        options.worker_count = 1 + std::count(options.cpus.begin(),options.cpus.end(),',');
+        if (!reverse || options.route_profile || options.prototype_hkdf_control ||
+            (options.worker_count!=1 && options.worker_count!=2 && options.worker_count!=4))
+            throw std::invalid_argument("--budget-suite requires --reverse-model and 1, 2 or 4 CPUs");
+    }
     if (options.route_profile && (!reverse || options.prototype_hkdf_control))
         throw std::invalid_argument("--route-profile requires --reverse-model without HKDF controls");
     if (options.prototype_hkdf_control && !reverse) {
@@ -116,14 +125,14 @@ Options parse_options(int argc, char** argv) {
         if (options.cupqc_model.empty() && !reverse) options.concurrency.push_back(256);
     }
     for (const auto concurrency : options.concurrency) {
-        if (concurrency < worker_count || concurrency > options.connections || options.batch > concurrency) {
-            throw std::invalid_argument("require 4 <= concurrency <= connections and batch <= concurrency");
+        if (concurrency < options.worker_count || concurrency > options.connections || options.batch > concurrency) {
+            throw std::invalid_argument("require workers <= concurrency <= connections and batch <= concurrency");
         }
     }
     return options;
 }
 
-std::vector<int> check_affinity(std::string_view list) {
+std::vector<int> check_affinity(std::string_view list, unsigned worker_count) {
     std::vector<int> expected;
     while (true) {
         const auto comma = list.find(',');
@@ -132,7 +141,7 @@ std::vector<int> check_affinity(std::string_view list) {
         const auto* end = piece.data() + piece.size();
         const auto parsed = std::from_chars(piece.data(), end, cpu);
         if (parsed.ec != std::errc{} || parsed.ptr != end || cpu < 0) {
-            throw std::invalid_argument("--cpus must list four distinct CPU IDs separated by commas");
+            throw std::invalid_argument("--cpus must list distinct CPU IDs separated by commas");
         }
         expected.push_back(cpu);
         if (comma == std::string_view::npos) break;
@@ -140,7 +149,7 @@ std::vector<int> check_affinity(std::string_view list) {
     }
     std::sort(expected.begin(), expected.end());
     if (expected.size() != worker_count || std::adjacent_find(expected.begin(), expected.end()) != expected.end()) {
-        throw std::invalid_argument("--cpus must list four distinct CPU IDs separated by commas");
+        throw std::invalid_argument("--cpus must list distinct CPU IDs separated by commas");
     }
     auto cpus = cpu_affinity();
     if (cpus != expected) throw std::invalid_argument("run under taskset with the CPU list in --cpus");
@@ -168,10 +177,13 @@ std::uint64_t worker_cpu_ns(const CpuWorkers& workers) {
     return current_thread_cpu_ns() + workers.background_cpu_ns();
 }
 
-enum class Mode { native, fixed, sla, sla_cuda_v2, sla_cupqc, raw_cupqc, reverse, reverse_prototype, rev16, rev32, rev64, forced, async_fixed, graph_fixed, pipeline_fixed };
+enum class Mode { cpu, mb8, adaptive, native, fixed, sla, sla_cuda_v2, sla_cupqc, raw_cupqc, reverse, reverse_prototype, rev16, rev32, rev64, forced, async_fixed, graph_fixed, pipeline_fixed };
 
 const char* mode_name(Mode mode) {
     switch (mode) {
+        case Mode::cpu: return "cpu_avx2_mt";
+        case Mode::mb8: return "cpu_ifma_mb8";
+        case Mode::adaptive: return "adaptive_hybrid";
         case Mode::async_fixed: return "async_eager_fixed";
         case Mode::graph_fixed: return "graph_fixed";
         case Mode::pipeline_fixed: return "pipeline_fixed";
@@ -192,6 +204,8 @@ const char* mode_name(Mode mode) {
 }
 
 SchedulingPolicy scheduler_policy(Mode mode) {
+    if (mode == Mode::cpu) return SchedulingPolicy::cpu_avx2_mt;
+    if (mode == Mode::mb8) return SchedulingPolicy::cpu_ifma_mb8;
     if (mode == Mode::raw_cupqc) return SchedulingPolicy::raw_cupqc_fixed;
     if (mode == Mode::fixed || mode == Mode::forced || mode == Mode::async_fixed || mode == Mode::graph_fixed || mode == Mode::pipeline_fixed) return SchedulingPolicy::fixed_batch_gpu;
     return SchedulingPolicy::sla_hybrid;
@@ -210,7 +224,8 @@ Measurement native_round(const TlsBioContexts& contexts, CpuWorkers& workers,
 
 Measurement async_round(const TlsBioContexts& contexts, CpuWorkers& workers, GpuBackend* gpu,
                         const CostModel& model, Group group, const Options& options, unsigned connections,
-                        unsigned concurrency, Mode mode, ReverseSplitBackend* reverse = nullptr) {
+                        unsigned concurrency, Mode mode, ReverseSplitBackend* reverse = nullptr,
+                        const CostModel* alternate = nullptr) {
     const auto policy = scheduler_policy(mode);
     const bool raw = policy == SchedulingPolicy::raw_cupqc_fixed;
     const bool prototype = (!options.ablation && options.reverse_model.empty()) || mode == Mode::reverse_prototype;
@@ -227,7 +242,13 @@ Measurement async_round(const TlsBioContexts& contexts, CpuWorkers& workers, Gpu
     if (mode == Mode::rev32) settings.min_gpu_batch = 32;
     if (mode == Mode::rev64) settings.min_gpu_batch = 64;
     if (mode == Mode::forced) settings.fixed_batch = 64;
-    HybridScheduler scheduler(workers, gpu, model, settings, reverse);
+    std::optional<AdaptiveRoutes> routes;
+    if (alternate) {
+        settings.min_gpu_batch=4;
+        settings.gpu_reserve_us=1000;
+        routes=AdaptiveRoutes{*alternate,reverse_min_gpu_batch,reverse_gpu_reserve_us};
+    }
+    HybridScheduler scheduler(workers, gpu, model, settings, reverse, std::move(routes));
     const auto process_start = std::clock();
     const auto cpu_start = worker_cpu_ns(workers);
     const auto start = Clock::now();
@@ -293,7 +314,7 @@ void write_round(std::ostream& out, const Options& options, Mode mode, unsigned 
         << ',' << result.scheduler.gpu_tail_batches << ',' << result.scheduler.peak_in_flight
         << ",\"" << options.cpus << "\"," << result.tls.async_resumes << ',' << result.tls.idle_waits
         << ',' << result.tls.progress_cpu_ns / (1000.0 * result.tls.completed) << ',' << result.scheduler.cpu_requests
-        << ',' << worker_count << ',' << (mode == Mode::native ? 0 : options.max_wait_us)
+        << ',' << options.worker_count << ',' << (mode == Mode::native ? 0 : options.max_wait_us)
         << ',' << (mode == Mode::native || scheduler_policy(mode) != SchedulingPolicy::sla_hybrid ? 0 : options.planning_sla_us)
         << ',' << result.process_cpu_us / result.tls.completed;
     if (options.rtt_ms) {
@@ -312,6 +333,8 @@ void write_round(std::ostream& out, const Options& options, Mode mode, unsigned 
     if (!options.reverse_model.empty()) {
         out << ',' << 100.0 * result.scheduler.gpu_requests / result.tls.completed;
     }
+    if (options.budget_suite)
+        out << ',' << result.scheduler.mb8_batches << ',' << result.scheduler.reverse_requests;
     if (options.route_profile) {
         const auto& a=result.scheduler;
         for (auto value:a.eligible) out << ',' << value;
@@ -329,7 +352,7 @@ int main(int argc, char** argv) {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "Usage: taskset -c 0,2,4,6 bench_tls_handshake --group GROUP --model YAML [--cupqc-model YAML] "
                          "[--reverse-model YAML [--prototype-hkdf-control | --route-profile]] [--ablation | --system-stack | --rtt-ms 0|1|10] "
-                         "[--output CSV] [--cpus 0,2,4,6] [--certs DIR] [--connections 512] [--concurrency 64,128,256] "
+                         "[--output CSV] [--budget-suite] [--cpus 0,2,4,6] [--certs DIR] [--connections 512] [--concurrency 64,128,256] "
                          "[--rounds 5] [--batch 16] [--max-wait-us 250] [--planning-sla-us 5000]\n";
             return 0;
         }
@@ -351,7 +374,7 @@ int main(int argc, char** argv) {
                 throw std::invalid_argument("--model and --reverse-model must have the same architecture and buckets");
             }
         }
-        const auto cpus = check_affinity(options.cpus);
+        const auto cpus = check_affinity(options.cpus,options.worker_count);
         options.cpus = affinity_label(cpus);
         int device = 0;
         cudaDeviceProp properties{};
@@ -389,6 +412,7 @@ int main(int argc, char** argv) {
                    "injected_link_p50_us,injected_link_p95_us,injected_link_p99_us";
         }
         if (reverse_model) out << ",gpu_share_pct";
+        if (options.budget_suite) out << ",mb8_batches,reverse_requests";
         if (options.route_profile)
             out << ",ready_1_3,ready_4_7,ready_8_15,ready_16_31,ready_32_47,ready_48_63,ready_64_plus,"
                    "cpu_short,cpu_budget,cpu_busy,cpu_cost_or_slack,mean_dispatch_wait_us,peak_queue,mean_gpu_batch";
@@ -398,6 +422,11 @@ int main(int argc, char** argv) {
             if (mode == Mode::native) {
                 return native_round(contexts, workers, connections, concurrency, std::chrono::milliseconds(options.rtt_ms.value_or(0)));
             }
+            if (mode == Mode::cpu || mode == Mode::mb8)
+                return async_round(contexts, workers, nullptr, model, group, options, connections, concurrency, mode);
+            if (mode == Mode::adaptive)
+                return async_round(contexts, workers, &gpu, model, group, options, connections, concurrency, mode,
+                                   &*reverse,&*reverse_model);
             if (mode == Mode::raw_cupqc || mode == Mode::async_fixed) {
                 return async_round(contexts, workers, &*raw, *cupqc_model, group, options, connections, concurrency, mode);
             }
@@ -417,6 +446,7 @@ int main(int argc, char** argv) {
         if (options.ablation) modes = {Mode::native,Mode::raw_cupqc,Mode::async_fixed,Mode::graph_fixed,
                                         Mode::pipeline_fixed,Mode::sla_cupqc};
         if (reverse_model) modes = {Mode::native, Mode::sla_cuda_v2, Mode::reverse};
+        if (options.budget_suite) modes = {Mode::native,Mode::cpu,Mode::mb8,Mode::sla_cuda_v2,Mode::reverse,Mode::adaptive};
         if (options.route_profile) modes = {Mode::native,Mode::sla_cuda_v2,Mode::rev16,Mode::rev32,
                                             Mode::reverse,Mode::rev64,Mode::forced};
         if (options.prototype_hkdf_control) modes = {Mode::reverse, Mode::reverse_prototype};

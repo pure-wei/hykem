@@ -16,7 +16,7 @@ using SchedulerClock = std::chrono::steady_clock;
 using SchedulerTime = SchedulerClock::time_point;
 using RequestId = std::uint64_t;
 
-enum class SchedulingPolicy { cpu_avx2_mt, fixed_batch_gpu, sla_hybrid, raw_cupqc_fixed };
+enum class SchedulingPolicy { cpu_avx2_mt, fixed_batch_gpu, sla_hybrid, raw_cupqc_fixed, cpu_ifma_mb8 };
 enum class CompletionStatus { success, timed_out, cancelled, overloaded, failed, shed_early };
 
 struct BatchCost {
@@ -80,7 +80,7 @@ struct ScheduledResult {
 struct SchedulerStats {
     std::size_t cpu_requests = 0, gpu_requests = 0, gpu_batches = 0, gpu_tail_batches = 0;
     std::size_t peak_in_flight = 0, peak_queue = 0;
-    std::size_t reverse_requests = 0;
+    std::size_t reverse_requests = 0, mb8_batches = 0;
     // Request-weighted eligible prefix at dispatch (1-3,4-7,8-15,16-31,32-47,48-63,64+).
     std::array<std::size_t, 7> eligible{};
     std::size_t short_prefix = 0, deadline_limited = 0, busy = 0, cost_limited = 0;

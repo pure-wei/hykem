@@ -26,6 +26,7 @@ using Us = std::chrono::microseconds;
 constexpr std::array scenario_names{"Steady", "Burst", "Load-Shift"};
 
 struct Config {
+    bool budget_suite = false;
     std::string affinity;
     std::vector<unsigned> rates, slas;
     SchedulerOptions scheduler{};
@@ -229,11 +230,12 @@ void run(CpuWorkers& workers, GpuBackend& gpu, ReverseSplitBackend* reverse, con
     const auto group_name = spec(group).name;
     auto opts = cfg.scheduler;
     opts.policy = treatment.policy;
-    const bool extended = opts.early_shed || opts.slack_routing;
+    const bool extended = cfg.budget_suite || opts.early_shed || opts.slack_routing;
     if (treatment.fifo_control || opts.policy == SchedulingPolicy::fixed_batch_gpu ||
         opts.policy == SchedulingPolicy::raw_cupqc_fixed)
         opts.early_shed = opts.slack_routing = false;
-    if (opts.policy == SchedulingPolicy::cpu_avx2_mt) opts.slack_routing = false;
+    const bool host = opts.policy == SchedulingPolicy::cpu_avx2_mt || opts.policy == SchedulingPolicy::cpu_ifma_mb8;
+    if (host) opts.slack_routing = false;
     opts.p99_sla_us = sla;
     if (treatment.reverse) {
         opts.min_gpu_batch = cfg.reverse_min_gpu_batch;
@@ -250,7 +252,7 @@ void run(CpuWorkers& workers, GpuBackend& gpu, ReverseSplitBackend* reverse, con
     std::optional<AdaptiveRoutes> routes;
     if (treatment.alternate)
         routes = AdaptiveRoutes{*treatment.alternate, cfg.reverse_min_gpu_batch, cfg.reverse_gpu_reserve_us};
-    HybridScheduler scheduler(workers, opts.policy == SchedulingPolicy::cpu_avx2_mt || treatment.reverse ? nullptr : &gpu,
+    HybridScheduler scheduler(workers, host || treatment.reverse ? nullptr : &gpu,
                               treatment.cost, opts, (treatment.reverse || routes) ? reverse : nullptr, std::move(routes));
     std::size_t next = 0, complete = 0;
     const auto invalid_cpu = workers.background_cpu_ns();
@@ -369,6 +371,7 @@ void run(CpuWorkers& workers, GpuBackend& gpu, ReverseSplitBackend* reverse, con
                << ',' << double(ok)/trace.size() << ',' << double(shed)/trace.size() << ',';
         if (ok) output << cpu_ns/1000.0/ok;
     }
+    if (cfg.budget_suite) output << ',' << s.mb8_batches;
     if (route_counts) {
         output << ',' << s.cpu_requests << ',' << (s.gpu_requests-s.reverse_requests) << ',' << s.reverse_requests;
         // Attribute by planned arrival, after stopping the measurement. Use
@@ -408,7 +411,7 @@ int main(int argc, char** argv) {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "Options: --config FILE --model FILE [--reuse-model FILE | --cupqc-model FILE | --reverse-model FILE] --output CSV --trace CSV\n"
                          "         --group X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024\n"
-                         "         --core-budget 2|4|8 --scenario Steady|Burst|Load-Shift\n"
+                         "         --budget-suite --core-budget 1|2|4|8 --scenario Steady|Burst|Load-Shift\n"
                          "         --early-shed --slack-routing [--hol-pairs for six rotating FIFO/guarded treatments]\n"
                          "         --adaptive (requires --reverse-model, adds dual-direction scheduling)\n"
                          "         --ablation | --system-stack [--warm-us N] (requires --cupqc-model and four cores, seven paired rounds)\n";
@@ -419,11 +422,12 @@ int main(int argc, char** argv) {
         std::optional<Group> selected_group;
         std::optional<unsigned> selected_scenario;
         bool system_stack = false, ablation = false, adaptive = false;
-        bool early=false, slack=false, pairs=false;
+        bool early=false, slack=false, pairs=false, budget=false;
         unsigned warm_us = 0;
         unsigned core_budget = 4;
         for (int i=1; i<argc; ++i) {
             const std::string arg = argv[i];
+            if (arg=="--budget-suite") { budget=adaptive=true; continue; }
             if (arg=="--early-shed") { early=true; continue; }
             if (arg=="--slack-routing") { slack=true; continue; }
             if (arg=="--hol-pairs") { pairs=early=slack=adaptive=true; continue; }
@@ -445,8 +449,8 @@ int main(int argc, char** argv) {
             else if (arg=="--trace") trace_path=argv[i];
             else if (arg=="--core-budget") {
                 const std::string_view value = argv[i];
-                if (value != "2" && value != "4" && value != "8")
-                    throw std::invalid_argument("--core-budget must be 2, 4 or 8");
+                if (value != "1" && value != "2" && value != "4" && value != "8")
+                    throw std::invalid_argument("--core-budget must be 1, 2, 4 or 8");
                 core_budget = value.front() - '0';
             } else if (arg=="--scenario") {
                 const auto it = std::find(scenario_names.begin(), scenario_names.end(), std::string_view(argv[i]));
@@ -469,7 +473,9 @@ int main(int argc, char** argv) {
         auto cfg = load_config(config, group);
         cfg.scheduler.early_shed |= early;
         cfg.scheduler.slack_routing |= slack;
-        const bool extended = cfg.scheduler.early_shed || cfg.scheduler.slack_routing;
+        if (pairs && budget) throw std::invalid_argument("choose either --hol-pairs or --budget-suite");
+        cfg.budget_suite = budget;
+        const bool extended = budget || cfg.scheduler.early_shed || cfg.scheduler.slack_routing;
         if (warm_us && warm_us / cfg.sample_interval < 8) throw std::invalid_argument("warmup too short");
         const auto model = CostModel::load(model_path.value_or(HYKEM_COST_MODEL));
         std::optional<CostModel> reverse_model;
@@ -511,6 +517,8 @@ int main(int argc, char** argv) {
                 };
                 if (adaptive) trials.push_back({sla_hybrid, "adaptive_hybrid", model, GpuImplementation::cuda_v2,
                                                 false, 0, false, &*reverse_model});
+                if (budget) return {baseline,
+                    Treatment{SchedulingPolicy::cpu_ifma_mb8,"cpu_ifma_mb8",model},trials[1],trials[2],trials[3]};
                 if (pairs) {
                     auto cpu_shed = baseline;
                     auto rev = trials[2], both = trials[3];
@@ -601,6 +609,7 @@ int main(int argc, char** argv) {
         if (warm_us) output << ",last_quarter_slope_per_s";
         if (extended) output << ",early_shed,slack_routing,shed_cpu_factor,shed_early,rejected_overload,"
                                 "expired_queued,expired_running,on_time_ratio,shed_ratio,cpu_us_per_success";
+        if (budget) output << ",mb8_batches";
         if (adaptive) {
             output << ",cpu_requests,forward_requests,reverse_requests";
             for (auto phase : {"low1", "high", "low2"}) {

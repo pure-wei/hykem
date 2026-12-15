@@ -1,6 +1,9 @@
 #include "hykem/scheduler.hpp"
 #include "hykem/reverse_split.hpp"
 
+#ifdef HYKEM_BENCH_IFMA
+#include "ifma_x25519.hpp"
+#endif
 #include <openssl/crypto.h>
 
 #include <algorithm>
@@ -104,6 +107,7 @@ std::vector<unsigned> CostModel::buckets() const {
 
 const char* policy_name(SchedulingPolicy policy) {
     switch (policy) {
+        case SchedulingPolicy::cpu_ifma_mb8: return "cpu_ifma_mb8";
         case SchedulingPolicy::cpu_avx2_mt: return "cpu_avx2_mt";
         case SchedulingPolicy::fixed_batch_gpu: return "fixed_batch_gpu";
         case SchedulingPolicy::sla_hybrid: return "sla_hybrid";
@@ -189,7 +193,17 @@ struct HybridScheduler::State {
             reverse_cfg.gpu_reserve_us = std::max(cfg.gpu_reserve_us, routes->reserve_us);
             model.covering(routes->min_batch);
         }
-        if ((cfg.policy != SchedulingPolicy::cpu_avx2_mt && !gpu && !reverse) ||
+        if (mb8()) {
+#ifdef HYKEM_BENCH_IFMA
+            bench::check_ifma_cpu();
+            if (gpu || reverse || cfg.cpu_batch < 8)
+                throw std::invalid_argument("MB8 requires CPU-only scheduling and a batch limit >= 8");
+            cfg.cpu_quantum = 8;
+#else
+            throw std::invalid_argument("MB8 unavailable: configure HYKEM_MBX_ARCHIVE and HYKEM_MBX_INCLUDE");
+#endif
+        }
+        if ((!mb8() && cfg.policy != SchedulingPolicy::cpu_avx2_mt && !gpu && !reverse) ||
             (reverse && !routes && (gpu || (cfg.policy != SchedulingPolicy::sla_hybrid &&
                                 cfg.policy != SchedulingPolicy::fixed_batch_gpu) ||
                          (cfg.min_gpu_batch < 32 && !(cfg.profile_routes && cfg.min_gpu_batch == 16)))) ||
@@ -213,7 +227,7 @@ struct HybridScheduler::State {
         model.covering(cfg.cpu_batch);
         model.covering(cfg.min_gpu_batch);
         planning_sla = cfg.planning_sla_us ? std::min(cfg.planning_sla_us, cfg.p99_sla_us) : cfg.p99_sla_us;
-        cpu_only = cfg.policy == SchedulingPolicy::cpu_avx2_mt;
+        cpu_only = mb8() || cfg.policy == SchedulingPolicy::cpu_avx2_mt;
         if (cfg.policy == SchedulingPolicy::sla_hybrid) {
             // A GPU batch cannot have a larger budget after queueing or with
             // another GPU batch active. Skip route planning if none fits now.
@@ -234,6 +248,7 @@ struct HybridScheduler::State {
         return reversed ? reverse->cleanup_ready(token) : gpu->cleanup_ready(token);
     }
 
+    bool mb8() const { return cfg.policy == SchedulingPolicy::cpu_ifma_mb8; }
     bool raw() const { return cfg.policy == SchedulingPolicy::raw_cupqc_fixed; }
     bool fixed_queue() const { return cfg.policy == SchedulingPolicy::fixed_batch_gpu || raw(); }
 
@@ -353,8 +368,60 @@ struct HybridScheduler::State {
         return flight;
     }
 
+#ifdef HYKEM_BENCH_IFMA
+    // One pool task per vector, including the cost of independent padded
+    // lanes. Never run a nested parallel region from a TLS worker.
+    static void vector_response(Flight& flight, unsigned first, unsigned n, HybridOutput output) {
+        constexpr auto group = Group::x25519_mlkem768;
+        ShareParts parts[8];
+        const Bytes* peers[8];
+        Bytes* pubs[8];
+        SecretBytes* secrets[8];
+        try {
+            for (unsigned i=0; i<n; ++i) {
+                auto& job=*flight.jobs[first+i];
+                parts[i]=decode_share(group, ShareRole::client, job.share);
+                peers[i]=&parts[i].ecdhe;
+                pubs[i]=&job.ecdhe_public;
+                secrets[i]=&job.ecdhe_secret;
+            }
+            bench::ifma_x25519(peers,pubs,secrets,n);
+        } catch (const std::invalid_argument&) {
+            // Bad wire length or low-order peer: isolate malformed public
+            // inputs without publishing an invalid lane or losing its peers.
+            if (n>1) for (unsigned i=0;i<n;++i) vector_response(flight,first+i,1,output);
+            return;
+        }
+        for (unsigned i=0; i<n; ++i) {
+            auto& job=*flight.jobs[first+i];
+            try {
+                auto kem=kem_encaps(group,Backend::liboqs,parts[i].kem);
+                auto raw=combine_shared_secret(group,job.ecdhe_secret,kem.shared_secret);
+                auto key=output==HybridOutput::prototype_key ? derive_hybrid_key(raw) : SecretBytes();
+                auto wire=encode_share(group,ShareRole::server,job.ecdhe_public,kem.ciphertext);
+                job.result=ServerResult{std::move(wire),std::move(raw),std::move(key)};
+            } catch (...) { job.result.reset(); }
+            job.ecdhe_secret=SecretBytes();
+        }
+    }
+#endif
+
     void post(const std::shared_ptr<Flight>& flight, bool offloaded) {
         const auto count = static_cast<unsigned>(flight->jobs.size());
+#ifdef HYKEM_BENCH_IFMA
+        if (mb8()) {
+            ++accounting.mb8_batches;
+            flight->unfinished.store(1, std::memory_order_relaxed);
+            const auto task=[flight,count,signal=signal,output=cfg.output] {
+                try { vector_response(*flight,0,count,output); }
+                catch (...) { for (auto& job : flight->jobs) job->result.reset(); }
+                flight->unfinished.store(0,std::memory_order_release);
+                if (signal) signal->notify();
+            };
+            try { workers.post(task); } catch (...) { task(); }
+            return;
+        }
+#endif
         const auto execute = [flight, offloaded, reverse = flight->reversed,
                               signal = signal, output = cfg.output](unsigned first, unsigned last) {
             for (auto i = first; i < last; ++i) {
@@ -640,6 +707,8 @@ struct HybridScheduler::State {
             return true;
         }
         if (queue.empty()) return false;
+        if (mb8() && queue.size()<8 && SchedulerClock::now()<queue.front()->planned+Microseconds(cfg.max_wait_us))
+            return false;
         if (cpu_only) return dispatch_cpu();
         if (cfg.slack_routing) return dispatch_slack() || dispatch_cpu();
         const auto age = elapsed(SchedulerClock::now(), queue.front()->planned);
@@ -766,6 +835,8 @@ HybridScheduler::~HybridScheduler() {
 RequestId HybridScheduler::submit(Group group, Bytes share, SchedulerTime planned, Callback callback) {
     auto& s = *state_;
     auto guard = s.lock_ingress();
+    if (s.mb8() && group != Group::x25519_mlkem768)
+        throw std::invalid_argument("MB8 only supports X25519MLKEM768");
     if (!callback || s.next_id == std::numeric_limits<RequestId>::max()) {
         throw std::invalid_argument("invalid scheduler submission");
     }
@@ -909,7 +980,7 @@ SchedulerTime HybridScheduler::next_wake() const {
     auto wake = SchedulerTime::max();
     for (const auto& job : s.queue) wake = std::min(wake, job->planned + Microseconds(s.cfg.p99_sla_us) - s.shed_margin);
     for (const auto& job : s.cpu_fallback) wake = std::min(wake, job->planned + Microseconds(s.cfg.p99_sla_us) - s.shed_margin);
-    if (s.fixed_queue() && !s.queue.empty() && s.gpu_available()) {
+    if ((s.mb8() || (s.fixed_queue() && s.gpu_available())) && !s.queue.empty()) {
         wake = std::min(wake, s.queue.front()->planned + Microseconds(s.cfg.max_wait_us));
     }
     return wake;
