@@ -155,3 +155,7 @@ python3 scripts/run_arch_suite.py --arch sm_120 --cpus 0,2,4,6 --bootstrap
 # Optional dual-architecture binary with the same sm_120 measurements
 python3 scripts/run_arch_suite.py --arch sm_120 --cpus 0,2,4,6 --cuda-architectures '89;120'
 ```
+
+## 2026-12-15 · 补充对照
+
+A/B 完整握手补充同后端六路消融。Group B 在 128 并发时，SLA 相对原生的配对吞吐为 0.941×，95% 区间为 0.904–0.959×。未将此结果外推至 Group C。 [V10 方法与数据](v10_sm89_report.md)

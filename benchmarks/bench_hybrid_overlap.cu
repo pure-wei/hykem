@@ -1,4 +1,5 @@
 #include "bench_common.hpp"
+#include "ifma_x25519.hpp"
 #include "hykem/gpu_backend.hpp"
 #include "hykem/cpu_workers.hpp"
 #include "hykem/reverse_split.hpp"
@@ -88,12 +89,12 @@ std::vector<int> cpu_affinity(const std::string& list) {
     return cpus;
 }
 
-enum class Path { cpu, sync, eager, graph, reverse, reverse_parallel };
+enum class Path { cpu, sync, eager, graph, reverse, reverse_parallel, ifma_cpu, ifma_graph };
 bool reverse_path(Path path) { return path == Path::reverse || path == Path::reverse_parallel; }
 
 constexpr std::array paths{Path::cpu, Path::sync, Path::eager, Path::graph};
 constexpr std::array path_names{"cpu_avx2_mt", "gpu_sync", "gpu_overlap_eager", "gpu_overlap_graph",
-                                "reverse_split_graph", "reverse_parallel_hkdf"};
+                                "reverse_split_graph", "reverse_parallel_hkdf", "cpu_ifma_mb8", "forward_ifma_mb8"};
 constexpr const char* cpu_implementation(Group group) {
 #ifdef OQS_ENABLE_KEM_ml_kem_768_x86_64
     if (group != Group::p384_mlkem1024) return "liboqs_avx2";
@@ -128,7 +129,7 @@ struct Options {
     bool diagnose = false, profile = false, verify = false, graph_only = false, compare_events = false;
     bool workspace_comparison = false, cpu_only = false, reverse_split = false, reverse_events = false;
     std::optional<ReverseLayout> reverse_layout;
-    bool compare_hkdf = false;
+    bool compare_hkdf = false, ifma = false;
 };
 
 Options options(int argc, char** argv) {
@@ -141,6 +142,7 @@ Options options(int argc, char** argv) {
         else if (flag == "--profile") result.profile = true;
         else if (flag == "--verify") result.verify = true;
         else if (flag == "--graph-only") result.graph_only = true;
+        else if (flag == "--ifma") result.ifma = true;
         else if (flag == "--cpu-only") result.cpu_only = true;
         else if (flag == "--reverse-split") result.reverse_split = true;
         else if (flag == "--reverse-events") result.reverse_events = true;
@@ -198,6 +200,14 @@ Options options(int argc, char** argv) {
                                   result.profile || result.graph_only || result.compare || result.compare_events ||
                                   result.phase_events))) {
         throw std::invalid_argument("incompatible reverse X25519 measurement options");
+    }
+    if (result.ifma) {
+#ifdef HYKEM_BENCH_IFMA
+        if (!result.reverse_split || result.compare_hkdf) throw std::invalid_argument("--ifma requires --reverse-split");
+        bench::check_ifma_cpu();
+#else
+        throw std::invalid_argument("build with HYKEM_MBX_ARCHIVE and HYKEM_MBX_INCLUDE");
+#endif
     }
     if (result.reverse_split && (result.group != Group::x25519_mlkem768 ||
                                  result.implementation != GpuImplementation::cuda_v2)) {
@@ -270,7 +280,6 @@ Timing run_batch(Path path, CpuWorkers& workers, GpuBackend* backend, Group grou
         return timing;
     }
 
-    auto& gpu = *backend;
     struct Item {
         ShareParts peer;
         Bytes server_ec;
@@ -280,6 +289,57 @@ Timing run_batch(Path path, CpuWorkers& workers, GpuBackend* backend, Group grou
     const auto ek_bytes = definition.kem_public_bytes;
     const auto ct_bytes = definition.kem_ciphertext_bytes;
     std::vector<Item> items(count);
+#ifdef HYKEM_BENCH_IFMA
+    const auto vector_x = [&] {
+        const Timer phase;
+        const unsigned packs = (count+7)/8;
+        std::vector<double> times(packs);
+        workers.run(packs, [&](std::size_t pack) {
+            const Timer active;
+            const Bytes* peers[8]{};
+            Bytes* pubs[8]{};
+            SecretBytes* secrets[8]{};
+            const auto n = std::min<std::size_t>(8, count-8*pack);
+            for (unsigned j=0; j<n; ++j) {
+                auto& item = items[8*pack+j];
+                peers[j] = &item.peer.ecdhe;
+                pubs[j] = &item.server_ec;
+                secrets[j] = &item.ec;
+            }
+            bench::ifma_x25519(peers,pubs,secrets,n);
+            times[pack] = us(active.elapsed_ns());
+        }, 1);
+        timing.x = us(phase.elapsed_ns());
+        for (const auto t : times) timing.x_service += t/workers.parallelism(packs);
+        timing.x_dispatch = timing.x-timing.x_service;
+    };
+    if (path == Path::ifma_cpu) {
+        for (unsigned i=0; i<count; ++i) items[i].peer = decode_share(group,ShareRole::client,shares[i]);
+        timing.pre = us(wall.elapsed_ns());
+        vector_x();
+        std::vector<double> kem(count), kdf(count);
+        workers.run(count, [&](std::size_t i) {
+            const Timer phase;
+            auto& item = items[i];
+            auto k = kem_encaps(group,Backend::liboqs,item.peer.kem);
+            kem[i] = us(phase.elapsed_ns());
+            auto ss = combine_shared_secret(group,item.ec,k.shared_secret);
+            auto key = derive_hybrid_key(ss);
+            kdf[i] = us(phase.elapsed_ns())-kem[i];
+            auto encoded = encode_share(group,ShareRole::server,item.server_ec,k.ciphertext);
+            if (verified) (*verified)[i] = {std::move(encoded),std::move(ss),std::move(key)};
+        });
+        items.clear();
+        timing.wall = us(wall.elapsed_ns());
+        for (unsigned i=0; i<count; ++i) {
+            timing.cpu_kem += kem[i]/workers.parallelism(count);
+            timing.kdf += kdf[i]/workers.parallelism(count);
+        }
+        timing.post = timing.wall-timing.pre-timing.x-timing.cpu_kem-timing.kdf;
+        return timing;
+    }
+#endif
+    auto& gpu = *backend;
     Bytes ek(count * ek_bytes), ct(count * ct_bytes);
     SecretBytes ss(count * kem_secret_bytes);
     const bool compact = uses_compact_transport(implementation);
@@ -306,6 +366,9 @@ Timing run_batch(Path path, CpuWorkers& workers, GpuBackend* backend, Group grou
 
     std::vector<double> x_samples(count);
     const auto derive_ecdhe = [&] {
+#ifdef HYKEM_BENCH_IFMA
+        if (path == Path::ifma_graph) { vector_x(); return; }
+#endif
         const Timer phase;
         workers.run(count, [&](std::size_t i) {
             const Timer active;
@@ -321,10 +384,19 @@ Timing run_batch(Path path, CpuWorkers& workers, GpuBackend* backend, Group grou
     };
     if (path == Path::sync) derive_ecdhe();
     const Timer submission;
-    const auto execution = path == Path::graph ? GpuExecution::graph : GpuExecution::eager;
+    const auto execution = (path == Path::graph || path == Path::ifma_graph) ? GpuExecution::graph : GpuExecution::eager;
     const auto request = gpu.submit_batch(id, ek.data(), ek.size(), count, execution);
     timing.submit = us(submission.elapsed_ns());
-    if (path != Path::sync) derive_ecdhe();
+    try {
+        if (path != Path::sync) derive_ecdhe();
+    } catch (...) {
+        // Low-order peers can fail after the independent KEM has launched.
+        // Retire the generation and discard its secrets before propagating.
+        gpu.wait_batch(request, ct.data(), ct.size(), ss.data(), ss.size());
+        ss = SecretBytes();
+        gpu.drain_cleanup();
+        throw;
+    }
     const Timer wait;
     const auto dev = gpu.wait_batch(request, ct.data(), ct.size(), ss.data(), ss.size());
     timing.wait = us(wait.elapsed_ns());
@@ -481,7 +553,7 @@ void summarize(std::ostream& out, Group group, Path path, GpuImplementation impl
     std::sort(latencies.begin(), latencies.end());
     const bool scalar = path == Path::cpu && std::string_view(cpu_implementation(group)) == "liboqs_scalar";
     out << spec(group).name << ',' << (scalar ? "cpu_scalar_mt" : path_names[static_cast<unsigned>(path)]) << ','
-        << (path == Path::cpu ? cpu_implementation(group) :
+        << (path == Path::ifma_cpu ? "mbx_k1_liboqs_avx2" : path == Path::ifma_graph ? "mbx_k1_cuda_v2" : path == Path::cpu ? cpu_implementation(group) :
             (reverse_path(path) ? (reverse_layout == ReverseLayout::spread ? "x25519_ladder4_spread" : "x25519_ladder4_fast")
                                 : gpu_implementation_name(implementation)))
         << ',' << batch << ",\"" << cpus << "\"," << round << ',' << order << ',' << samples.size() << ','
@@ -519,6 +591,10 @@ void measure(const Options& opts, const Config& config, CpuWorkers& workers, std
         if ((opts.graph_only || opts.reverse_split) && path != Path::cpu && path != Path::graph) continue;
         routes.push_back({path, opts.implementation, base ? &*base : nullptr});
         if (candidate && path != Path::cpu) routes.push_back({path, *opts.compare, candidate.get()});
+    }
+    if (opts.ifma) {
+        routes.push_back({Path::ifma_cpu, opts.implementation, nullptr});
+        routes.push_back({Path::ifma_graph, opts.implementation, &*base});
     }
     if (reverse) routes.push_back({Path::reverse, opts.implementation, nullptr});
     if (opts.compare_hkdf) routes.push_back({Path::reverse_parallel, opts.implementation, nullptr});
@@ -604,6 +680,36 @@ void reverse_events(const Options& opts, const Config& config, std::ostream& out
 }
 
 void verify(const Options& opts, const Config& config, CpuWorkers& workers) {
+    if (opts.ifma) {
+        GpuBackend engine(opts.implementation,config.buckets,false,opts.group);
+        for (auto route : {Path::ifma_cpu, Path::ifma_graph}) {
+            for (unsigned count : {1,3,4,8,16,17,32,64,65,128}) {
+                std::vector<ClientState> clients;
+                Shares input;
+                for (unsigned i=0;i<count;++i) {
+                    clients.push_back(generate_client(opts.group,Backend::openssl));
+                    input.push_back(clients.back().share);
+                }
+                std::vector<ServerResult> results;
+                run_batch(route,workers,&engine,opts.group,count,input.data(),count,opts.implementation,&results);
+                for (unsigned i=0;i<count;++i) {
+                    auto check=finish(opts.group,Backend::openssl,std::move(clients[i]),results[i].share);
+                    if (!(check.shared_secret==results[i].shared_secret) || !(check.derived_key==results[i].derived_key))
+                        throw std::runtime_error("MB8/OpenSSL mismatch");
+                }
+            }
+        }
+        auto low = generate_client(opts.group,Backend::openssl).share;
+        std::fill(low.end()-32,low.end(),0);
+        for (auto route : {Path::ifma_cpu, Path::ifma_graph}) {
+            for (unsigned id = 1; id <= 3; ++id) {
+                bool rejected = false;
+                try { run_batch(route,workers,&engine,opts.group,id,&low,1,opts.implementation); }
+                catch (const std::invalid_argument&) { rejected = true; }
+                if (!rejected) throw std::runtime_error("accepted low-order X25519 key");
+            }
+        }
+    }
     if (opts.reverse_split) {
         ReverseSplitBackend reverse(config.buckets, opts.reverse_layout.value_or(ReverseLayout::packed));
         constexpr std::array<std::pair<unsigned, bool>, 9> cases{{
@@ -757,7 +863,7 @@ int main(int argc, char** argv) {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "Options: --config FILE --output CSV --batch N --backend cuda_baseline|cuda_v2|cupqc_async "
                          "--compare BACKEND --verify --diagnose --profile --phase-events --workers-config FILE\n"
-                         "         --cpu-only --reverse-split [--reverse-layout packed|spread] --reverse-events --compare-reverse-hkdf\n"
+                         "         --cpu-only --reverse-split [--ifma] [--reverse-layout packed|spread] --reverse-events --compare-reverse-hkdf\n"
                          "         --graph-only (closed CPU/Graph routes) --compare-events (isolated GPU Graph pair)\n"
                          "         --workspace-comparison (isolated cuda_v2 / V7 layout / cuPQC across seven rounds)\n"
                          "         --group X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024\n";

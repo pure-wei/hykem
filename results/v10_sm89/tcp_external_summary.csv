@@ -1,0 +1,13 @@
+source,group,scenario,sla_us,target_rate,batch,concurrency,rtt_ms,mode,rounds,passed,throughput,p50_us,p99_us,gpu_pct,t_x_us,t_cpu_kem_us,kernel_us,timeout_ratio,gpu_success_ratio,late_backlog_growth,last_quarter_slope_per_s,cpu_core_us_per_request,cpu_us_per_handshake,server_cpu_us,client_cpu_us,server_negotiation_share_p50_pct,server_negotiation_p50_us,mean_dispatch_wait_us,peak_queue,mean_gpu_batch,cpu_pct,forward_pct,reverse_pct,ready_1_3,ready_4_7,ready_8_15,ready_16_31,ready_32_47,ready_48_63,ready_64_plus,cpu_short,cpu_budget,cpu_busy,cpu_cost_or_slack
+tcp_external.csv,X25519MLKEM768,,,,,128,,native,7,,4389.96,22078.7,73718.2,0.0,,,,,,,,,,202.359,372.385,,,,,,,,,,,,,,,,,,,
+tcp_external.csv,X25519MLKEM768,,,,,128,,forward,7,,3861.12,22584.7,89152.7,0.390625,,,,,,,,,,206.231,395.807,,,,,,,,,,,,,,,,,,,
+tcp_external.csv,X25519MLKEM768,,,,,128,,reverse,7,,4021.83,22622.8,77472.5,0.0,,,,,,,,,,199.993,388.082,,,,,,,,,,,,,,,,,,,
+tcp_external.csv,X25519MLKEM768,,,,,128,,fixed64,7,,4079.21,22650.0,77733.7,100.0,,,,,,,,,,178.163,383.917,,,,,,,,,,,,,,,,,,,
+tcp_external.csv,X25519MLKEM768,,,,,128,,boringssl,7,,4102.84,22645.2,74848.8,0.0,,,,,,,,,,150.605,403.953,,,,,,,,,,,,,,,,,,,
+tcp_external.csv,X25519MLKEM768,,,,,128,,aws_lc,7,,3733.2,23514.3,79656.5,0.0,,,,,,,,,,153.757,412.619,,,,,,,,,,,,,,,,,,,
+tcp_external.csv,X25519MLKEM768,,,,,512,,native,7,,3240.55,129039.0,207475.0,0.0,,,,,,,,,,259.826,394.968,,,,,,,,,,,,,,,,,,,
+tcp_external.csv,X25519MLKEM768,,,,,512,,forward,7,,3149.1,116611.0,215081.0,3.222656,,,,,,,,,,235.773,401.398,,,,,,,,,,,,,,,,,,,
+tcp_external.csv,X25519MLKEM768,,,,,512,,reverse,7,,3457.76,108004.0,188379.0,0.0,,,,,,,,,,220.968,400.093,,,,,,,,,,,,,,,,,,,
+tcp_external.csv,X25519MLKEM768,,,,,512,,fixed64,7,,3338.11,124860.0,195945.0,100.0,,,,,,,,,,197.637,408.422,,,,,,,,,,,,,,,,,,,
+tcp_external.csv,X25519MLKEM768,,,,,512,,boringssl,7,,3398.2,120564.0,198531.0,0.0,,,,,,,,,,172.854,420.327,,,,,,,,,,,,,,,,,,,
+tcp_external.csv,X25519MLKEM768,,,,,512,,aws_lc,7,,3130.78,133366.0,215043.0,0.0,,,,,,,,,,169.458,407.928,,,,,,,,,,,,,,,,,,,

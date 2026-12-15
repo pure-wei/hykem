@@ -190,3 +190,7 @@ Fig 5 的四个端到端面板使用 V8 对应三方对照，Fig 6 的系统消�
 - Fig 5 为紧凑工作区和 CUDA Event 前后对照，含八流摘要。[PDF](figures_sm89/fig5_cupqc_comparison.pdf) · [PNG](figures_sm89/fig5_cupqc_comparison.png) · [LaTeX](figures_sm89/fig5_cupqc_comparison.tex)
 - Fig 6 为四方系统消融、多流配对吞吐与 p99、RTT 完整握手。[PDF](figures_sm89/fig6_system_stack_and_rtt.pdf) · [PNG](figures_sm89/fig6_system_stack_and_rtt.png) · [LaTeX](figures_sm89/fig6_system_stack_and_rtt.tex)
 - 目标机装有兼容 cuPQC SDK 后，一键套件会重校准并生成 Fig 1–6。[运行器](../scripts/run_arch_suite.py) · [RTX 5090 迁移手册](../docs/RTX5090_MIGRATION.md)
+
+## 2026-12-15 · 补充对照
+
+在原有串行 Eager 与 SLA 之间加入三种固定批中间对照。Group B 的 128 并发新测次 SLA 对串行握手吞吐为 1.076×，p99 加速 1.229×。原 V8 结果保留在原实验条件下。 [V10 方法与数据](v10_sm89_report.md)

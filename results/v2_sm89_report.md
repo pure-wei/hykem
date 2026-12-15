@@ -79,3 +79,7 @@ BlockingSync 用于提交之后的等待。Eager 和 Graph 的 ECDHE 先于 wait
 冻结矩阵内没有观察到同时在 p50 与吞吐反超 CPU 的卸载交叉点。 B=128 的延迟加速比为 0.932×，吞吐为 0.948×。
 
 逐项配对结果和保留/回退证据见 [kernel ledger](kernel_ledger.md)。
+
+## 2026-12-15 · 补充对照
+
+在保留正向 cuda_v2 的条件下，将 CPU X25519 换成八路 IFMA。B=64 对相同 IFMA 全 CPU 路径的配对 p50 加速为 1.117×，95% 区间为 1.087–1.133×。 [V10 方法与数据](v10_sm89_report.md)

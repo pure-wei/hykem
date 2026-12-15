@@ -182,3 +182,7 @@ Medians over five interleaved rounds, including certificate, exporter and applic
 
 [events CSV](v7_sm89_cupqc_events.csv) · [overlap CSV](v7_sm89_cupqc_overlap.csv) · [open_loop CSV](v7_sm89_cupqc_open_loop.csv) · [tls CSV](v7_sm89_cupqc_tls.csv)
 [cuPQC resource log](v7_sm89_cupqc_cuda_resources.log)
+
+## 2026-12-15 · 补充对照
+
+后续实验固定 cuPQC-PK 0.6.0 和四核，把同一后端的异步重叠、Graph、槽位数与动态回退分别控制。固定批异步对照只复现调度机制。 [V10 方法与数据](v10_sm89_report.md)

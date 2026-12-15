@@ -228,3 +228,7 @@ python3 scripts/run_arch_suite.py --arch sm_120 --cpus 0,2,4,6 --bootstrap
 # Optional dual-architecture binary with the same sm_120 measurements
 python3 scripts/run_arch_suite.py --arch sm_120 --cpus 0,2,4,6 --cuda-architectures '89;120'
 ```
+
+## 2026-12-15 · 补充对照
+
+A/B 新增串行 Eager、异步 Eager、单槽 Graph、双槽 Graph 和 SLA 逐级对照。128 并发下，双槽相对单槽 Graph 的两组握手吞吐区间均覆盖 1。 [V10 方法与数据](v10_sm89_report.md)

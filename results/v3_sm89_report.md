@@ -89,3 +89,7 @@ OpenSSL 4.1 的 `ssl_encapsulate()` 通过 EVP 获取混合 KEM，两遍接口�
 CTest 验证 16 条原生并发 BIO 会话，以及 24 条调度器 GPU Provider 会话。24 条均实际提交并产生 WANT_ASYNC，双 GPU 槽均被占用，证书与主机名校验、协商组/套件、双方 exporter 和双向应用记录均通过。Provider 参数生成接受 OpenSSL 4.1 的空 internal group name；OpenSSL 要求封装和解封装 dispatch 项成对注册，此服务端 Provider 不导入私钥，解封装入口拒绝请求。两个 SSL 库上下文分别读取证书与私钥。初版共享 EVP_PKEY 导致跨库上下文 provider 导出缓存释放错误；修复后新增测试连续重复通过 20 次。 [验收日志](v3_sm89_ctest.log)
 
 V4 的 Group B/C 迁移需要增加各自 KEYMGMT 组 ID/格式和 KEM 实现，按组提供 GPU 支持和代价表。当前 Group B/C 继续走原生 OpenSSL TLS，scheduler 的非 Group A 工作走 CPU。开放到达测试使用混合原语而非 TLS 握手，完整多连接握手吞吐与 5090 实机验证留给后续评测。
+
+## 2026-12-15 · 补充对照
+
+开放到达复验新增每轮 10 s 的稳态、突发和负载切换压力点。5 ms SLA、Burst 72k/s 的 CPU、正向、反向分别达标 5/7、5/7、6/7。短窗口边界只适用于对应窗口。 [V10 方法与数据](v10_sm89_report.md)

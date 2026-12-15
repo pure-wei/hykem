@@ -284,3 +284,7 @@ python3 scripts/run_arch_suite.py --arch sm_120 --cpus 0,2,4,6 --cuda-architectu
 [Timing JSON](v6_dudect_sm89.json) · [Timing CSV](v6_dudect_sm89.csv) · [CUDA audit](v6_constant_time_audit.md) · [Paper figures](figures_sm89/)
 
 [Physical CPU budgets](v6_sm89_core_budgets.csv)
+
+## 2026-12-15 · 补充对照
+
+追加每轮 10 s 的队列诊断，单独报告末四分之一的积压斜率。原有通过判据不变。V10 仅复跑 CTest 中的快速时序检查，未把历史正式时序结果当作新增代码的审计。 [V10 方法与数据](v10_sm89_report.md)

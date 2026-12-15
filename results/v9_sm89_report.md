@@ -69,3 +69,7 @@ B=128 的反向 `kernel_us` 轮均值中位数从一期 **702.9 µs** 降到二�
 ### V9 论文图表
 
 Fig 7 左侧用一期同测次 CPU 数据画标量与 AVX2 的阶段占比，右侧用二期同轮 CPU、正向和反向数据画闭合对照。Tier 5 使用独立分支 `9b20f74:results/exp_full_gpu_v2_sm89_overlap.csv` 的逐字节副本，便于离线重画。Fig 8 使用最高三轮均达标发压，并列展示 128 并发的完整 TLS 吞吐和 p99，Amdahl 注释使用原生服务端协商占比。 [Fig 7](figures_sm89/fig7_v9_scalar_avx2_reverse_split.pdf) · [Fig 8](figures_sm89/fig8_v9_open_loop_5ms_and_tls.pdf) · [LaTeX 数表](tables/table_v9_ablation.tex) · [Tier 5 原始 CSV 副本](exp_reverse_split/tier5_full_offload.csv)
+
+## 2026-12-15 · 补充对照
+
+补入 AVX-512 IFMA 强基线后，反向拆分对 CPU MB8 在七个桶的 p50 均落后。Load-Shift 72k/s 平均发压的中段为 165.6k/s，10 s 长测三条路径各 0/7 通过。本文的 2.470× 和三轮最高发压均限于原 CPU 实现与测量窗口。 [V10 方法与数据](v10_sm89_report.md)

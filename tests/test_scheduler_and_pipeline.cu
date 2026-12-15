@@ -1,4 +1,5 @@
 #include "hykem/scheduler.hpp"
+#include "hykem/reverse_split.hpp"
 #include "hykem/tls_bio.hpp"
 
 #include <algorithm>
@@ -58,6 +59,39 @@ void check_gpu_tokens(GpuBackend& gpu, const Bytes& ek) {
 
 SchedulerOptions options(SchedulingPolicy policy) {
     return {policy, 1'000'000, 0, 4, 4, 4, 1, 512, 2, 10, .2};
+}
+
+void check_adaptive(CpuWorkers& workers, GpuBackend& gpu) {
+    auto cfg = options(SchedulingPolicy::sla_hybrid);
+    cfg.cpu_batch = 16;
+    cfg.max_wait_us = 500000;
+    auto forward = model(), reverse_cost = model();
+    for (auto& b : forward.batches) b.gpu_p95_us = b.batch == 8 ? 190 : 5000;
+    for (auto& b : reverse_cost.batches) b.gpu_p95_us = b.batch == 64 ? 280 : 5000;
+    ReverseSplitBackend reverse(forward.buckets());
+    HybridScheduler scheduler(workers, &gpu, forward, cfg, &reverse, AdaptiveRoutes{reverse_cost,48,2000});
+    std::vector<ClientState> clients;
+    std::vector<ScheduledResult> done;
+    for (unsigned i = 0; i < 73; ++i) {
+        clients.push_back(generate_client(gpu.group(),Backend::openssl));
+        scheduler.submit(gpu.group(),clients.back().share,Clock::now(),
+                         [&](ScheduledResult r){ done.push_back(std::move(r)); });
+        if (i == 0) scheduler.drain();
+    }
+    scheduler.poll();
+    scheduler.drain();
+    const auto stats = scheduler.stats();
+    require(done.size() == 73 && stats.peak_in_flight == 2 && stats.reverse_requests == 64 &&
+            stats.gpu_requests == 72 && stats.cpu_requests == 1, "mixed routing or in-flight budget");
+    const auto first = done.front().id;
+    for (auto& r : done) {
+        const auto index = r.id-first;
+        require(r.status == CompletionStatus::success && r.result && r.token.has_value() == (index > 0) &&
+                r.reversed == (index > 0 && index <= 64), "wrong adaptive token namespace");
+        auto check = finish(gpu.group(), Backend::openssl, std::move(clients.at(index)), r.result->share);
+        require(check.derived_key == r.result->derived_key && check.shared_secret == r.result->shared_secret,
+                "mixed-direction server response mismatch");
+    }
 }
 
 void check_pipeline(CpuWorkers& workers, GpuBackend& gpu) {
@@ -377,6 +411,7 @@ int main(int argc, char** argv) {
             const auto ek = decode_share(group, ShareRole::client, public_key.share).kem;
             check_gpu_tokens(gpu, ek);
             check_pipeline(workers, gpu);
+            if (group == Group::x25519_mlkem768) check_adaptive(workers,gpu);
             check_group_batches(workers, gpu);
             check_rejected_batch(workers, gpu, public_key.share);
             check_timeout_and_fallback(workers, gpu, public_key.share);

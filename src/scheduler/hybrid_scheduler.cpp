@@ -165,18 +165,33 @@ struct HybridScheduler::State {
         std::atomic<unsigned> unfinished{0};
         std::optional<GpuRequest> token;
         std::optional<GpuOutput> serial_output;
+        bool reversed = false;
         bool consumed = false;
         bool cpu_posted = false;
     };
 
     State(CpuWorkers& pool, GpuBackend* device, CostModel table, SchedulerOptions options,
-          ReverseSplitBackend* reverse_device)
+          ReverseSplitBackend* reverse_device, std::optional<AdaptiveRoutes> extra)
         : workers(pool), gpu(device), reverse(reverse_device), model(std::move(table)), cfg(options),
+          routes(std::move(extra)), reverse_cfg(options),
           signal(options.cooperative ? std::make_shared<WorkSignal>() : nullptr) {
         check_model(model);
         policy_name(cfg.policy);
+        if (routes) {
+            check_model(routes->reverse_cost);
+            if (!gpu || !reverse || gpu->group() != Group::x25519_mlkem768 ||
+                cfg.policy != SchedulingPolicy::sla_hybrid || routes->min_batch < 32 ||
+                routes->reverse_cost.arch != model.arch || routes->reverse_cost.buckets() != model.buckets())
+                throw std::invalid_argument("adaptive routing needs two matching Group A devices and cost tables");
+            reverse_cfg.min_gpu_batch = routes->min_batch;
+            reverse_cfg.gpu_reserve_us = std::max(cfg.gpu_reserve_us, routes->reserve_us);
+            model.covering(routes->min_batch);
+        }
         if ((cfg.policy != SchedulingPolicy::cpu_avx2_mt && !gpu && !reverse) ||
-            (reverse && (gpu || cfg.policy != SchedulingPolicy::sla_hybrid || cfg.min_gpu_batch < 32)) ||
+            (reverse && !routes && (gpu || (cfg.policy != SchedulingPolicy::sla_hybrid &&
+                                cfg.policy != SchedulingPolicy::fixed_batch_gpu) ||
+                         (cfg.min_gpu_batch < 32 && !(cfg.profile_routes && cfg.min_gpu_batch == 16)))) ||
+            (cfg.fixed_eager && (cfg.policy != SchedulingPolicy::fixed_batch_gpu || cfg.max_in_flight != 1)) ||
             cfg.max_in_flight == 0 || cfg.max_in_flight > flights.size() || (raw() && cfg.max_in_flight != 1) ||
             cfg.p99_sla_us == 0 || cfg.max_wait_us > cfg.p99_sla_us || cfg.cpu_quantum == 0 ||
             cfg.max_queued == 0 || cfg.poll_us == 0 || cfg.cpu_batch == 0 || cfg.min_gpu_batch == 0 ||
@@ -191,18 +206,21 @@ struct HybridScheduler::State {
         if (cfg.policy == SchedulingPolicy::sla_hybrid) {
             // A GPU batch cannot have a larger budget after queueing or with
             // another GPU batch active. Skip route planning if none fits now.
-            const double max_gpu_us = planning_sla -
-                std::max(cpu_cost(model.covering(cfg.cpu_batch)), double(cfg.gpu_reserve_us));
-            cpu_only = std::none_of(model.batches.begin(), model.batches.end(), [&](const auto& batch) {
-                return batch.batch >= cfg.min_gpu_batch && gpu_cost(batch) <= max_gpu_us;
-            });
+            const auto impossible = [&](const CostModel& costs, const SchedulerOptions& route) {
+                const double max_gpu_us = planning_sla -
+                    std::max(cpu_cost(costs.covering(route.cpu_batch)), double(route.gpu_reserve_us));
+                return std::none_of(costs.batches.begin(), costs.batches.end(), [&](const auto& batch) {
+                    return batch.batch >= route.min_gpu_batch && gpu_cost(batch) <= max_gpu_us;
+                });
+            };
+            cpu_only = impossible(model,cfg) && (!routes || impossible(routes->reverse_cost,reverse_cfg));
         }
     }
 
     Group gpu_group() const { return reverse ? Group::x25519_mlkem768 : gpu->group(); }
-    bool ready(GpuRequest token) const { return reverse ? reverse->batch_ready(token) : gpu->batch_ready(token); }
-    bool cleaned(GpuRequest token) const {
-        return reverse ? reverse->cleanup_ready(token) : gpu->cleanup_ready(token);
+    bool ready(GpuRequest token, bool reversed) const { return reversed ? reverse->batch_ready(token) : gpu->batch_ready(token); }
+    bool cleaned(GpuRequest token, bool reversed) const {
+        return reversed ? reverse->cleanup_ready(token) : gpu->cleanup_ready(token);
     }
 
     bool raw() const { return cfg.policy == SchedulingPolicy::raw_cupqc_fixed; }
@@ -226,10 +244,10 @@ struct HybridScheduler::State {
 
     using Publications = std::vector<std::pair<Callback, ScheduledResult>>;
 
-    void emit(Job& job, CompletionStatus status, SchedulerTime now, std::optional<GpuRequest> token = {}) {
+    void emit(Job& job, CompletionStatus status, SchedulerTime now, std::optional<GpuRequest> token = {}, bool reversed = false) {
         if (status != CompletionStatus::success) job.result.reset();
         ScheduledResult result{job.id, status, job.planned, job.accepted, job.dispatched, now, token,
-                               std::move(job.result)};
+                               std::move(job.result), reversed};
         if (signal) publications.emplace_back(std::move(job.callback), std::move(result));
         else job.callback(std::move(result));
     }
@@ -246,7 +264,7 @@ struct HybridScheduler::State {
 
     void finish(std::shared_ptr<Flight> flight) {
         const auto now = SchedulerClock::now();
-        for (auto& job : flight->jobs) emit(*job, terminal(*job, now), now, flight->token);
+        for (auto& job : flight->jobs) emit(*job, terminal(*job, now), now, flight->token, flight->reversed);
     }
 
     using Pending = std::deque<std::unique_ptr<Job>>;
@@ -287,8 +305,15 @@ struct HybridScheduler::State {
     std::shared_ptr<Flight> take(Pending& pending, unsigned size) {
         auto flight = std::make_shared<Flight>();
         flight->jobs.reserve(size);
+        if (cfg.profile_routes && (gpu || reverse) && &pending == &queue) {
+            const auto n = eligible_prefix();
+            constexpr std::array<unsigned,6> boundaries{4,8,16,32,48,64};
+            const auto bin = std::upper_bound(boundaries.begin(),boundaries.end(),n);
+            accounting.eligible[bin-boundaries.begin()] += size;
+        }
         const auto dispatched = SchedulerClock::now();
         while (size-- != 0) {
+            if (cfg.profile_routes) accounting.wait_sum_us += elapsed(dispatched,pending.front()->planned);
             pending.front()->dispatched = dispatched;
             flight->jobs.push_back(std::move(pending.front()));
             pending.pop_front();
@@ -298,7 +323,7 @@ struct HybridScheduler::State {
 
     void post(const std::shared_ptr<Flight>& flight, bool offloaded) {
         const auto count = static_cast<unsigned>(flight->jobs.size());
-        const auto execute = [flight, offloaded, reverse = reverse != nullptr,
+        const auto execute = [flight, offloaded, reverse = flight->reversed,
                               signal = signal, output = cfg.output](unsigned first, unsigned last) {
             for (auto i = first; i < last; ++i) {
                 auto& job = *flight->jobs[i];
@@ -338,6 +363,14 @@ struct HybridScheduler::State {
     void cpu_submit(Pending& pending) {
         const auto count = std::min({std::size_t(cfg.cpu_batch), std::size_t(cfg.cpu_quantum),
                                      pending.size(), cpu_capacity() - cpu_active});
+        if (cfg.profile_routes && reverse && &pending == &queue) {
+            const auto n = eligible_prefix();
+            const auto left = planning_sla - elapsed(SchedulerClock::now(),queue.front()->planned);
+            if (n < cfg.min_gpu_batch) accounting.short_prefix += count;
+            else if (left <= cfg.gpu_reserve_us || cpu_only) accounting.deadline_limited += count;
+            else if (!gpu_available()) accounting.busy += count;
+            else accounting.cost_limited += count;
+        }
         auto flight = take(pending, static_cast<unsigned>(count));
         cpu.push_back(flight);
         cpu_active += count;
@@ -346,11 +379,12 @@ struct HybridScheduler::State {
         post(flight, false);
     }
 
-    void gpu_submit(unsigned count) {
+    void gpu_submit(unsigned count, bool reversed = false) {
         auto flight = take(queue, count);
+        flight->reversed = reversed;
         const auto& definition = spec(gpu_group());
-        const auto width = reverse ? x25519_bytes : definition.kem_public_bytes;
-        const auto offset = reverse ? definition.kem_public_bytes : (definition.kem_first ? 0 : definition.ecdhe_share_bytes);
+        const auto width = reversed ? x25519_bytes : definition.kem_public_bytes;
+        const auto offset = reversed ? definition.kem_public_bytes : (definition.kem_first ? 0 : definition.ecdhe_share_bytes);
         Bytes keys;
         keys.reserve(count * width);
         for (const auto& job : flight->jobs) {
@@ -360,9 +394,9 @@ struct HybridScheduler::State {
         // The common ABI rejects malformed encapsulation keys before launch.
         try {
             const auto id = flight->jobs.front()->id;
-            flight->token = reverse ? reverse->submit(id, keys)
+            flight->token = reversed ? reverse->submit(id, keys)
                                      : gpu->submit_batch(id, keys.data(), keys.size(), count,
-                                                         raw() ? GpuExecution::eager : GpuExecution::graph);
+                                                         (raw() || cfg.fixed_eager) ? GpuExecution::eager : GpuExecution::graph);
         } catch (const std::invalid_argument&) {
             if (raw()) {
                 dequeued(count);
@@ -373,17 +407,24 @@ struct HybridScheduler::State {
             return;
         }
         dequeued(count);
-        auto& entry = flights.at(flight->token->slot);
-        if (entry) throw std::logic_error("GPU reused a scheduler-owned slot");
-        entry = flight;
+        // Slot numbers live in different backend namespaces. At most two
+        // logical flights in total, even when both devices return slot 0.
+        for (const auto& other : flights) {
+            if (other && other->reversed == reversed && other->token->slot == flight->token->slot)
+                throw std::logic_error("GPU reused a scheduler-owned slot");
+        }
+        auto entry = std::find(flights.begin(), flights.end(), nullptr);
+        if (entry == flights.end()) throw std::logic_error("in-flight limit exceeded");
+        *entry = flight;
         ++accounting.gpu_batches;
         accounting.gpu_requests += count;
+        if (reversed) accounting.reverse_requests += count;
         accounting.gpu_tail_batches += count != cfg.fixed_batch && fixed_queue();
         accounting.peak_in_flight = std::max<std::size_t>(accounting.peak_in_flight, active_gpu());
         if (!raw()) post(flight, true);
         if (signal) {
             const auto callback = [](void* context) { static_cast<WorkSignal*>(context)->notify(); };
-            if (reverse) reverse->notify_batch(*flight->token, callback, signal.get());
+            if (reversed) reverse->notify_batch(*flight->token, callback, signal.get());
             else gpu->notify_batch(*flight->token, callback, signal.get());
             notifications = true;
         }
@@ -445,8 +486,8 @@ struct HybridScheduler::State {
         for (auto& flight : flights) {
             if (!flight) continue;
             const auto token = *flight->token;
-            if (!flight->consumed && flight->unfinished.load(std::memory_order_acquire) == 0 && ready(token)) {
-                if (reverse) {
+            if (!flight->consumed && flight->unfinished.load(std::memory_order_acquire) == 0 && ready(token, flight->reversed)) {
+                if (flight->reversed) {
                     finish_reverse_results(*flight);
                 } else {
                     const auto count = flight->jobs.size();
@@ -460,7 +501,7 @@ struct HybridScheduler::State {
                 flight->consumed = true;
                 progress = true;
             }
-            if (flight->consumed && (flight->cpu_posted || cleaned(token))) {
+            if (flight->consumed && (flight->cpu_posted || cleaned(token, flight->reversed))) {
                 if (raw()) {
                     // The fixed Eager control starts CPU work after the GPU and
                     // wipe complete, and retires it before taking another batch.
@@ -514,13 +555,13 @@ struct HybridScheduler::State {
         if (cpu_only) return dispatch_cpu();
         const auto age = elapsed(SchedulerClock::now(), queue.front()->planned);
         const auto remaining = planning_sla - age;
-        if (reverse) {
+        if (reverse && !routes && !fixed_queue()) {
             // Never hold work to form a reverse batch. A ready prefix can
             // still go to the GPU after max_wait_us if it has deadline slack.
             if (queue.size() >= cfg.min_gpu_batch && remaining > cfg.gpu_reserve_us && gpu_available()) {
                 const auto count = choose_gpu_batch(model, cfg, eligible_prefix(), remaining, cpu_active, active_gpu());
                 if (count != 0) {
-                    gpu_submit(count);
+                    gpu_submit(count, true);
                     return true;
                 }
             }
@@ -530,10 +571,12 @@ struct HybridScheduler::State {
         const bool plan_gpu = cfg.policy == SchedulingPolicy::sla_hybrid && remaining > cfg.gpu_reserve_us &&
                               (within_grouping_window || (cfg.allow_late_ready_gpu_batch &&
                                queue.size() >= cfg.fixed_batch && active_gpu() == 0)) && gpu_available();
-        const auto available = fixed_queue() || plan_gpu ? eligible_prefix() : 0;
+        const bool plan_reverse = routes && queue.size() >= reverse_cfg.min_gpu_batch &&
+                                  remaining > reverse_cfg.gpu_reserve_us && gpu_available();
+        const auto available = fixed_queue() || plan_gpu || plan_reverse ? eligible_prefix() : 0;
         if (fixed_queue() && available != 0) {
             if (gpu_available() && (available >= cfg.fixed_batch || age >= cfg.max_wait_us)) {
-                gpu_submit(std::min(available, cfg.fixed_batch));
+                gpu_submit(std::min(available, cfg.fixed_batch), reverse != nullptr);
                 return true;
             }
             return false;
@@ -548,13 +591,23 @@ struct HybridScheduler::State {
 
         // Do not build another queue on a busy GPU after the grouping
         // window. An idle GPU may still take one full, already ready batch.
+        unsigned forward_n = 0;
         if (plan_gpu && (within_grouping_window || available >= cfg.fixed_batch)) {
             const auto candidate = within_grouping_window ? available : cfg.fixed_batch;
             const auto count = choose_gpu_batch(model, cfg, candidate, remaining, cpu_active, active_gpu());
-            if (count != 0 && (within_grouping_window || count == cfg.fixed_batch)) {
-                gpu_submit(count);
-                return true;
-            }
+            if (within_grouping_window || count == cfg.fixed_batch) forward_n = count;
+        }
+        const auto reverse_n = plan_reverse ? choose_gpu_batch(routes->reverse_cost, reverse_cfg,
+            available, remaining, cpu_active, active_gpu()) : 0;
+        // The same contention multiplier applies to both rate estimates.
+        if (reverse_n && (!forward_n || reverse_n * gpu_cost(model.covering(forward_n)) >
+                           forward_n * gpu_cost(routes->reverse_cost.covering(reverse_n)))) {
+            gpu_submit(reverse_n, true);
+            return true;
+        }
+        if (forward_n) {
+            gpu_submit(forward_n);
+            return true;
         }
         return dispatch_cpu();
     }
@@ -564,15 +617,9 @@ struct HybridScheduler::State {
     }
 
     void drain_gpu() {
-        if (reverse) {
-            reverse->drain();
-            notifications = false;
-            return;
-        }
-        if (notifications) {
-            notifications = false;
-            gpu->drain_notifications();
-        }
+        if (reverse) reverse->drain();
+        if (notifications && gpu) gpu->drain_notifications();
+        notifications = false;
         if (gpu) gpu->drain_cleanup();
     }
 
@@ -581,6 +628,8 @@ struct HybridScheduler::State {
     ReverseSplitBackend* reverse;
     CostModel model;
     SchedulerOptions cfg;
+    std::optional<AdaptiveRoutes> routes;
+    SchedulerOptions reverse_cfg;
     const std::shared_ptr<WorkSignal> signal;
     unsigned planning_sla = 0;
     bool cpu_only = false;
@@ -602,8 +651,8 @@ struct HybridScheduler::State {
 };
 
 HybridScheduler::HybridScheduler(CpuWorkers& workers, GpuBackend* gpu, CostModel model, SchedulerOptions options,
-                                 ReverseSplitBackend* reverse)
-    : state_(std::make_unique<State>(workers, gpu, std::move(model), options, reverse)) {}
+                                 ReverseSplitBackend* reverse, std::optional<AdaptiveRoutes> routes)
+    : state_(std::make_unique<State>(workers, gpu, std::move(model), options, reverse, std::move(routes))) {}
 
 HybridScheduler::~HybridScheduler() {
     // Explicit drain publishes outstanding results. Destruction discards
@@ -612,7 +661,7 @@ HybridScheduler::~HybridScheduler() {
         try { state_->workers.drain(); } catch (...) {}
     }
     for (auto& flight : state_->flights) {
-        if (state_->reverse || !flight || flight->consumed) continue;
+        if (!flight || flight->reversed || flight->consumed) continue;
         try {
             Bytes ct(flight->jobs.size() * spec(state_->gpu->group()).kem_ciphertext_bytes);
             SecretBytes ss(flight->jobs.size() * mlkem768_secret_bytes);

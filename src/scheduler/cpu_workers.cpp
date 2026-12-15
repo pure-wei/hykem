@@ -221,7 +221,7 @@ void CpuWorkers::run_cooperative(const std::function<void(std::size_t)>& loop) {
     if (caller_error) std::rethrow_exception(caller_error);
 }
 
-void CpuWorkers::run(std::size_t items, const std::function<void(std::size_t)>& task) {
+void CpuWorkers::run(std::size_t items, const std::function<void(std::size_t)>& task, unsigned chunk_override) {
     const auto lanes = parallelism(items);
     if (lanes <= 1) {
         for (std::size_t i = 0; i < items; ++i) task(i);
@@ -231,7 +231,7 @@ void CpuWorkers::run(std::size_t items, const std::function<void(std::size_t)>& 
     std::condition_variable done;
     std::size_t pending = 0;
     std::exception_ptr error;
-    const auto chunk = state_->work_chunk;
+    const auto chunk = chunk_override ? chunk_override : state_->work_chunk;
     std::atomic<std::size_t> next(chunk);
     const auto stripe = [&](std::size_t lane) {
         if (chunk == 0) {

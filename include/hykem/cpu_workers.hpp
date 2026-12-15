@@ -40,7 +40,7 @@ public:
     std::size_t parallelism(std::size_t items) const;
 
     // A synchronous indexed batch, with a stripe executed by the caller.
-    void run(std::size_t items, const std::function<void(std::size_t)>& task);
+    void run(std::size_t items, const std::function<void(std::size_t)>& task, unsigned chunk_override = 0);
     // Start one loop per worker before any loop may help with pooled tasks.
     void run_cooperative(const std::function<void(std::size_t)>& loop);
     // Asynchronous jobs must catch their own exceptions. The caller can help

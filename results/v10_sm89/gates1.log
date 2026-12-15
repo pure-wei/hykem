@@ -1,0 +1,39 @@
+Test project /home/wei/code/password/hykem/build-v10
+      Start  1: spec_and_kat
+ 1/17 Test  #1: spec_and_kat .....................   Passed    0.02 sec
+      Start  2: diff_backends
+ 2/17 Test  #2: diff_backends ....................   Passed    0.19 sec
+      Start  3: tls_handshake
+ 3/17 Test  #3: tls_handshake ....................   Passed    0.09 sec
+      Start  4: dudect_timing
+ 4/17 Test  #4: dudect_timing ....................   Passed    0.39 sec
+      Start  5: pytest
+ 5/17 Test  #5: pytest ...........................   Passed    2.61 sec
+      Start  6: gpu_mlkem_graph
+ 6/17 Test  #6: gpu_mlkem_graph ..................   Passed    2.23 sec
+      Start  7: gpu_reverse_split
+ 7/17 Test  #7: gpu_reverse_split ................   Passed    0.38 sec
+      Start  8: tls_reverse_split
+ 8/17 Test  #8: tls_reverse_split ................   Passed    0.22 sec
+      Start  9: gpu_overlap_reverse
+ 9/17 Test  #9: gpu_overlap_reverse ..............   Passed    0.24 sec
+      Start 10: gpu_hybrid_overlap
+10/17 Test #10: gpu_hybrid_overlap ...............   Passed    0.23 sec
+      Start 11: gpu_hybrid_overlap_v2
+11/17 Test #11: gpu_hybrid_overlap_v2 ............   Passed    0.23 sec
+      Start 12: gpu_hybrid_overlap_group_b
+12/17 Test #12: gpu_hybrid_overlap_group_b .......   Passed    0.24 sec
+      Start 13: gpu_hybrid_overlap_group_c
+13/17 Test #13: gpu_hybrid_overlap_group_c .......   Passed    0.84 sec
+      Start 14: gpu_hybrid_overlap_cupqc
+14/17 Test #14: gpu_hybrid_overlap_cupqc .........   Passed    0.23 sec
+      Start 15: scheduler_and_pipeline
+15/17 Test #15: scheduler_and_pipeline ...........   Passed    1.21 sec
+      Start 16: gpu_transfer_lifecycle
+16/17 Test #16: gpu_transfer_lifecycle ...........   Passed    0.19 sec
+      Start 17: hybrid_ifma
+17/17 Test #17: hybrid_ifma ......................   Passed    0.29 sec
+
+100% tests passed, 0 tests failed out of 17
+
+Total Test time (real) =   9.82 sec

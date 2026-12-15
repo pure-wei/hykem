@@ -165,3 +165,19 @@ V6 两核的 Steady / 1、2、5 ms，CPU/SLA 成功吞吐依次为 25.29/25.28�
 四核 Release CUDA/cuPQC 的主线回归为 16/16。早先在 GPU 正确性用例中，128 并发的两个槽位各完成 64 条握手。RTX 5090 的后续 V9 复验需单独校准和验证反向卸载边界。 [V9 完整报告](v9_sm89_report.md) · [三期门禁](exp_reverse_split/tier4_v3_tls_ctest.log) · [5090 迁移](../docs/RTX5090_MIGRATION.md)
 
 V9 论文图表给出标量/AVX2 阶段画像、五档闭合对照、5 ms SLA 开放到达和完整 TLS 的 0/1 ms Amdahl 边界。 [Fig 7](figures_sm89/fig7_v9_scalar_avx2_reverse_split.pdf) · [Fig 8](figures_sm89/fig8_v9_open_loop_5ms_and_tls.pdf) · [LaTeX 数表](tables/table_v9_ablation.tex)
+
+## 2026-12-15 · V10 追加对照与引用边界
+
+[对照报告](v10_sm89_report.md) · [六面板图](v10_sm89/controls.pdf) · [对照总表](v10_sm89/controls.csv) · [配对区间](v10_sm89/paired.csv) · [发压逐档通过次数](v10_sm89/boundaries.csv)
+
+| 论文问题 | 本机可引用证据 | 适用范围 |
+|---|---|---|
+| 更强 CPU 是否改变最优拆分 | B=64 的 CPU MB8、正向 MB8 和反向 p50 为 351.1、312.5 和 507.9 µs | AVX-512 IFMA 八路 CPU 仅在闭合中使用 |
+| 系统层能否改善固定 GPU 调用 | B 组 128 并发，SLA 相对串行 cuPQC 握手吞吐 1.076× [1.011, 1.142]，相对原生为 0.941× [0.904, 0.959] | 同后端消融，不能代称外部论文实现 |
+| 反向拆分何时有用 | A 组 5 ms、Steady 88k/s、10 s × 7，反向 7/7，成功吞吐 87.80k/s，CPU、正向均 0/7 | 原 OpenSSL X25519 基线。同一窗口长度 Load-Shift 72k/s 三路均 0/7 |
+| TLS 实际是否卸载 | A 组 512 并发、0 ms 模拟 RTT，默认反向 GPU 请求占比中位数 26.46%，吞吐比原生 0.985× | TCP 回环与内存 BIO 分表，无稳定全面加速证据 |
+| 动态双向是否适合默认开启 | 稳态 92k/s 七轮短测均通过，负载切换下仍弱于固定反向 | 仅为实验选项。不得引用 92k/s 为长时稳定容量 |
+
+### 论文表 6 补测 · 六路 TCP 回环
+
+同一 OpenSSL 4.1.0 客户端新增 BoringSSL 和 AWS-LC 服务端。表 6 使用[单独轮转的六路测量](v10_sm89_report.md#论文表-6-补测--更换-tls-服务端)，原四路结果仍在 tcp.csv。128 并发反向相对 AWS-LC 的配对吞吐比为 1.068 [1.027, 1.089]，但仅卸载 99/7,168 次，BoringSSL 的 p99 更低。512 并发对三套库均未观察到稳定吞吐优势。[原始记录](v10_sm89/tcp_external.csv) · [文献数据出处](../reports/hykem_external_comparisons.md)
