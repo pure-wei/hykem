@@ -10,7 +10,7 @@ import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[1]
-REVIEWED_REVISION = "c1d72cd + V8 workspace and transport review"
+REVIEWED_REVISION = "V8 GPU review + V11 CPU response review (16bd3eb..4212fcc)"
 # The source provenance discussion in render_report applies to these exact
 # files. Changed source requires a new review, even if disassembly still passes.
 REVIEWED_SHA256 = {
@@ -23,7 +23,7 @@ REVIEWED_SHA256 = {
     "src/gpu/mlkem_batch_validation.cpp": "d8b5cf1fcabb40c4ccaf079feaf72de0726a8631abf7e743488e31d5347edd57",
     "src/gpu/mlkem_batch_validation.hpp": "c5b5a3b5d91971415512040790c7266dfa50c41f5be9a57aa679140311a9359d",
     "include/hykem/gpu_backend.hpp": "8860f47c0f93ec0e3fdb5e11c91b5dbe68b75315d7def70834fe71d5d4b74318",
-    "src/cpu/hybrid_cpu.cpp": "151e5cdb76c366cb834502b45f7ec81d8fcb00186296e9874554ab1dff3d147b",
+    "src/cpu/hybrid_cpu.cpp": "a52dd229b3cd618531838728a915c58b965476e0922f31b78ebc0d637e16d600",
 }
 STAGES = ("mlkem_warp_hash", "mlkem_matrix_gen_fused", "mlkem_noise_decode_fused", "mlkem_ntt_fused")
 LAYOUTS = ("AoS", "SoA", "AoSoA", "Compact SoA")
@@ -197,11 +197,13 @@ def render_report(arch, archive, cuobjdump_version, raw, baseline_raw):
         rows.append("| " + " | ".join(map(str, [name, *fields])) + " |")
 
     lines = [
-        f"# HyKEM V8 CUDA 常量时间静态审计 · {arch}", "",
+        f"# HyKEM CUDA 常量时间静态审计 · {arch}", "",
         f"**{'需复核' if issues else '通过已定义的静态门禁'}**。源码审阅以 `{REVIEWED_REVISION}` 为基准。",
         f"反汇编对象为 `{archive.name}`，SHA-256 `{digest(archive.read_bytes())}`。",
         f"`{cuobjdump_version}`。", "",
         "范围覆盖生产紧凑 SoA 与 V7 SoA 对照的 ML-KEM-768 和 ML-KEM-1024，以及 ML-KEM-768 AoS / AoSoA 变体。",
+        "相对 V8，CPU respond 在 16bd3eb 增加 HybridOutput，按公开调用模式选择原型派生或交给 TLS 派生。",
+        "该选择与秘密无关，位于两原语和拼接之后。GPU 快照未改动。",
         "审阅包含 cuPQC 的开源适配层。闭源库内部实现、驱动、固件、寄存器残留和共租户侧信道在审计范围之外。",
         "静态审阅与未检出统计显著的时序差异均不能代替形式化侧信道证明。", "",
         "## 目标指令与资源", "",
