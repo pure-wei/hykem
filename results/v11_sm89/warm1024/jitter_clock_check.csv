@@ -1,0 +1,2 @@
+idle_trials,min_mhz,max_mhz,idle_correlation_inverse_mhz_mean_us,median_sample_gap_us,max_first_offset_us
+7,540.0,2805.0,0.9405320723490169,11452.5,5393

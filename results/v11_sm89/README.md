@@ -37,3 +37,20 @@ python3 scripts/report_v11.py --directory "$d" --budget
 - `tls_Nc.csv` 为 A 组内存 BIO、128/512 并发、0 ms 模拟 RTT，每路预热一个窗口，再每轮完成 1,024 条新连接。五路共用异步 Provider，另加原生 OpenSSL 参考。服务端只交付原始混合秘密，由 TLS 执行密钥派生。5 ms 仅为选路预算。握手总时延无此约束。CPU 核时同时报告同池线程和全进程，均包含同机客户端。GPU 占比只统计服务端请求。`tls_summary.csv` 和 `tls_paired.csv` 分别为各档中位数和配对区间。
 
 若基础扫描的最高发压仍有至少一个处理组七轮通过，则在汇总前执行 `python3 scripts/run_v11_budgets.py --build "$BUILD" --directory "$d" --extend`。独立文件 `extra_场景_Nc.csv` 保留原有各路并将发压扩至每核 64、72、80、96 k/s，不把旧点和新点配对。仅在对应场景触顶时启动扩展。`budget_clock_check.csv` 将用户态程序读到的工作线程 CPU 时间和（含线程的内核时间）除以核数乘墙钟。超过 1.02 标为计时异常，原始轮次仍全部参与汇总。线程 CPU 时间由 CLOCK_THREAD_CPUTIME_ID 和 pthread_getcpuclockid 获取，不能视为硬件周期计数。
+
+## 反向核频率与首批回放
+
+```bash
+taskset -c 0,2,4,6 ctest --test-dir "$BUILD" --output-on-failure
+taskset -c 0,2,4,6 python3 scripts/diagnose_v11_jitter.py --build "$BUILD" --directory "$d"
+taskset -c 0,2,4,6 python3 scripts/diagnose_v11_jitter.py --build "$BUILD" --directory "$d/warm1024" --warmup-iters 1024
+python3 scripts/audit_constant_time.py --build-dir "$BUILD" --arch sm_89 --output "$d/audit.md"
+cuobjdump --gpu-architecture sm_89 --dump-resource-usage "$BUILD/libhykem_gpu.a" | grep -A1 'Function .*x25519'
+cuobjdump --gpu-architecture sm_89 --dump-sass "$BUILD/libhykem_gpu.a" | awk '/Function : / {x=/x25519/} x && /[[:space:]](LDL|STL)[.[:space:]]/'
+```
+
+两次独立实验各在同一进程内轮换顺序，七轮均先构造同轮公钥池，每个处理前空闲 2 s。仅第二个目录使用 1,024 次预热。只在各自目录内配对。重算时添加 `--summarize-only`，预热参数保持一致。需让 nvidia-smi 的设备 0 与 CUDA 设备一致。
+
+- `jitter_samples.csv` 中 repetition=0 标记预热，从均值和 p99 中排除。每个处理测 64 批。graph_replay 为本进程序号，首次执行发生在第 1 轮无预热组。Graph 已捕获和上传。每次都走完整反向路径。begin_us/end_us 为主机 Unix 微秒，进程缺页和切换取自 getrusage。graph_front_us 为 GPU 总事件跨度减去两次传输与核事件，受事件精度影响，不能量出 WDDM 合并时间。
+- `jitter_clocks.csv` 是 nvidia-smi 请求间隔 10 ms 的采样，host_us 记录收到行的时刻。汇总 `jitter_rounds.csv` 用最近样本近似每组首个计时批的时钟。after_idle_us 则总是空闲后的第一次执行，可能落在预热段。核 p99 用每轮 64 个样本线性插值。`jitter_clock_check.csv` 计算无预热七轮的起始 SM 频率倒数与核均值的 Pearson 相关。`jitter_paired.csv` 给出预热/直接回放的轮内比与区间。
+- `closed_warm.csv` 按 V10 五路轮转，不并发运行监测进程，设备快照在 `closed_device.csv`。沿用原始 12 批预热，再于每轮各 GPU 路径开始前单独预热 N 批，排除预热开销。普通闭合基准不传 `--warmup-iters` 时沿用原口径。

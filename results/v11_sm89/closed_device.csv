@@ -1,0 +1,3 @@
+host_us,pstate,clocks.sm,clocks.mem,power.draw,utilization.gpu
+1797353516753454,P0,255,10501,39.60,13
+1797353522853007,P0,2805,10501,67.17,16

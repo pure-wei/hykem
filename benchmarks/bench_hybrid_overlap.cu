@@ -9,6 +9,8 @@
 #include <openssl/crypto.h>
 
 #include <cmath>
+#include <thread>
+#include <sys/resource.h>
 #include <fstream>
 #include <functional>
 #include <optional>
@@ -130,6 +132,7 @@ struct Options {
     bool workspace_comparison = false, cpu_only = false, reverse_split = false, reverse_events = false;
     std::optional<ReverseLayout> reverse_layout;
     bool compare_hkdf = false, ifma = false;
+    unsigned warmup_iters = 0, jitter_idle_ms = 0;
 };
 
 Options options(int argc, char** argv) {
@@ -156,6 +159,8 @@ Options options(int argc, char** argv) {
             if (++i == argc) throw std::invalid_argument("missing value for " + flag);
             const std::string value = argv[i];
             if (flag == "--config") result.config = value;
+            else if (flag == "--warmup-iters") result.warmup_iters = positive(value);
+            else if (flag == "--jitter-idle-ms") result.jitter_idle_ms = positive(value);
             else if (flag == "--output") result.output = value;
             else if (flag == "--workers-config") result.workers_config = value;
             else if (flag == "--reverse-layout") {
@@ -201,6 +206,10 @@ Options options(int argc, char** argv) {
                                   result.phase_events))) {
         throw std::invalid_argument("incompatible reverse X25519 measurement options");
     }
+    if ((result.jitter_idle_ms && (!result.warmup_iters || result.batch != 128 || result.ifma ||
+                                   result.reverse_layout || result.compare_hkdf)) ||
+        (result.warmup_iters && (!result.reverse_split || result.verify)))
+        throw std::invalid_argument("use --reverse-split --warmup-iters N with --batch 128 for idle diagnostics");
     if (result.ifma) {
 #ifdef HYKEM_BENCH_IFMA
         if (!result.reverse_split || result.compare_hkdf) throw std::invalid_argument("--ifma requires --reverse-split");
@@ -573,6 +582,55 @@ void summarize(std::ostream& out, Group group, Path path, GpuImplementation impl
         << ',' << mean(&Timing::finalize_wall) << '\n';
 }
 
+// Diagnostic only. Keep the cryptographic work and waits of run_reverse,
+// and buffer all probes until the paired trials have finished.
+void jitter(const Options& opts, const Config& cfg, CpuWorkers& pool, std::ostream& out) {
+    constexpr unsigned batch=128;
+    ReverseSplitBackend gpu(cfg.buckets);
+    struct Record {
+        unsigned round, order, warm, rep;
+        std::uint64_t id;
+        std::int64_t begin, end;
+        long minor, major, voluntary, involuntary;
+        Timing t;
+    };
+    std::vector<Record> records;
+    records.reserve(cfg.rounds*(opts.warmup_iters+2*cfg.batches));
+    const auto stamp=[] {
+        return std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+    };
+    std::uint64_t id=0;
+    for (unsigned round=1;round<=cfg.rounds;++round) {
+        const auto inputs=make_shares(opts.group,batch*cfg.batches);
+        for (unsigned pos=0;pos<2;++pos) {
+            const auto warm=(round+pos)%2==0 ? opts.warmup_iters : 0;
+            std::this_thread::sleep_for(std::chrono::milliseconds(opts.jitter_idle_ms));
+            for (unsigned i=0;i<warm+cfg.batches;++i) {
+                const auto rep=i<warm ? 0 : i-warm+1;
+                const auto* in=inputs.data()+batch*(rep ? rep-1 : i%cfg.batches);
+                rusage a{},b{};
+                if (getrusage(RUSAGE_SELF,&a)) throw std::runtime_error("read host counters");
+                const auto begin=stamp();
+                auto t=run_reverse(pool,gpu,++id,in,batch,false);
+                const auto end=stamp();
+                if (getrusage(RUSAGE_SELF,&b)) throw std::runtime_error("read host counters");
+                records.push_back({round,pos+1,warm,rep,id,begin,end,b.ru_minflt-a.ru_minflt,b.ru_majflt-a.ru_majflt,
+                                   b.ru_nvcsw-a.ru_nvcsw,b.ru_nivcsw-a.ru_nivcsw,t});
+            }
+        }
+    }
+    out<<"round,order,warmup_iters,repetition,graph_replay,begin_us,end_us,minor_faults,major_faults,voluntary_switches,"
+         "involuntary_switches,kernel_us,submit_us,wait_us,h2d_us,d2h_us,graph_front_us,wall_us,idle_ms,cpu_affinity\n";
+    for (const auto& r:records) {
+        const auto& t=r.t;
+        out<<r.round<<','<<r.order<<','<<r.warm<<','<<r.rep<<','<<r.id<<','<<r.begin<<','<<r.end<<','
+           <<r.minor<<','<<r.major<<','<<r.voluntary<<','<<r.involuntary<<','<<t.kernel<<','<<t.submit<<','
+           <<t.wait<<','<<t.h2d<<','<<t.d2h<<','<<t.g-t.h2d-t.kernel-t.d2h<<','<<t.wall<<','
+           <<opts.jitter_idle_ms<<",\""<<cfg.cpus<<"\"\n";
+    }
+}
+
 void measure(const Options& opts, const Config& config, CpuWorkers& workers, std::ostream& out) {
     std::optional<GpuBackend> base;
     if (!opts.cpu_only && !opts.compare_hkdf) base.emplace(opts.implementation, config.buckets, opts.phase_events, opts.group);
@@ -627,6 +685,12 @@ void measure(const Options& opts, const Config& config, CpuWorkers& workers, std
             }
             unsigned order = 0;
             for (const auto& route : routes) {
+                // Optional per-route warmup after input generation and CPU-only
+                // intervals. Never reuse coins or private keys across replays.
+                if ((route.path != Path::cpu && route.backend) || reverse_path(route.path)) {
+                    for (unsigned i=0;i<opts.warmup_iters;++i)
+                        execute(route,++id,warm.data()+batch*(i%config.warmup),batch);
+                }
                 std::vector<Timing> samples(config.batches);
                 const Timer timer;
                 for (unsigned b = 0; b < config.batches; ++b) {
@@ -863,6 +927,7 @@ int main(int argc, char** argv) {
         if (argc == 2 && std::string_view(argv[1]) == "--help") {
             std::cout << "Options: --config FILE --output CSV --batch N --backend cuda_baseline|cuda_v2|cupqc_async "
                          "--compare BACKEND --verify --diagnose --profile --phase-events --workers-config FILE\n"
+                         "         --reverse-split --warmup-iters N [--batch 128 --jitter-idle-ms N]\n"
                          "         --cpu-only --reverse-split [--ifma] [--reverse-layout packed|spread] --reverse-events --compare-reverse-hkdf\n"
                          "         --graph-only (closed CPU/Graph routes) --compare-events (isolated GPU Graph pair)\n"
                          "         --workspace-comparison (isolated cuda_v2 / V7 layout / cuPQC across seven rounds)\n"
@@ -901,6 +966,7 @@ int main(int argc, char** argv) {
             if (!found) throw std::invalid_argument("missing cpu_work_chunk");
             CpuWorkers workers(cpus, chunk);
             if (opts.verify) verify(opts, config, workers);
+            else if (opts.jitter_idle_ms) jitter(opts,config,workers,out);
             else measure(opts, config, workers, out);
         }
         out.flush();
