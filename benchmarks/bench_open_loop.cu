@@ -64,6 +64,12 @@ public:
         return n;
     }
 
+    double number(const char* key, double fallback) { return data_.count(key) ? number(key) : fallback; }
+    bool flag(const char* key) {
+        const auto value = integer(key,0);
+        if (value > 1) throw std::invalid_argument(std::string("expected 0 or 1 for ") + key);
+        return value != 0;
+    }
     unsigned integer(const char* key) { return parse_uint(word(key)); }
     unsigned integer(const char* key, unsigned fallback) { return data_.count(key) ? integer(key) : fallback; }
 
@@ -117,6 +123,9 @@ Config load_config(const std::string& path, Group group) {
     c.scheduler.min_gpu_batch = f.integer("min_gpu_batch");
     c.reverse_min_gpu_batch = f.integer("reverse_min_gpu_batch", reverse_min_gpu_batch);
     if (c.reverse_min_gpu_batch < 32) throw std::invalid_argument("reverse_min_gpu_batch must be at least 32");
+    c.scheduler.early_shed = f.flag("early_shed");
+    c.scheduler.slack_routing = f.flag("slack_routing");
+    c.scheduler.shed_cpu_factor = f.number("shed_cpu_factor",1.);
     c.scheduler.cpu_batch = f.integer("cpu_batch");
     c.scheduler.cpu_quantum = f.integer("cpu_quantum");
     c.scheduler.max_queued = f.integer("max_queued");
@@ -208,6 +217,7 @@ struct Treatment {
     unsigned fixed_slots = 0;
     bool eager = false;
     const CostModel* alternate = nullptr;
+    bool fifo_control = false;
 };
 
 void run(CpuWorkers& workers, GpuBackend& gpu, ReverseSplitBackend* reverse, const Treatment& treatment,
@@ -219,6 +229,11 @@ void run(CpuWorkers& workers, GpuBackend& gpu, ReverseSplitBackend* reverse, con
     const auto group_name = spec(group).name;
     auto opts = cfg.scheduler;
     opts.policy = treatment.policy;
+    const bool extended = opts.early_shed || opts.slack_routing;
+    if (treatment.fifo_control || opts.policy == SchedulingPolicy::fixed_batch_gpu ||
+        opts.policy == SchedulingPolicy::raw_cupqc_fixed)
+        opts.early_shed = opts.slack_routing = false;
+    if (opts.policy == SchedulingPolicy::cpu_avx2_mt) opts.slack_routing = false;
     opts.p99_sla_us = sla;
     if (treatment.reverse) {
         opts.min_gpu_batch = cfg.reverse_min_gpu_batch;
@@ -285,10 +300,11 @@ void run(CpuWorkers& workers, GpuBackend& gpu, ReverseSplitBackend* reverse, con
     latency.reserve(samples.size());
     submitted_lag.reserve(samples.size());
     queue_age.reserve(samples.size());
-    std::size_t ok=0, timeout=0, overloaded=0, invalid=0, gpu_ok=0;
+    std::size_t ok=0, timeout=0, overloaded=0, invalid=0, gpu_ok=0, shed=0;
     for (std::size_t i=0; i<samples.size(); ++i) {
         const auto& s = samples[i];
         ok += s.status == CompletionStatus::success;
+        shed += s.status == CompletionStatus::shed_early;
         timeout += s.status == CompletionStatus::timed_out;
         overloaded += s.status == CompletionStatus::overloaded;
         invalid += s.status == CompletionStatus::failed || s.status == CompletionStatus::cancelled;
@@ -320,6 +336,9 @@ void run(CpuWorkers& workers, GpuBackend& gpu, ReverseSplitBackend* reverse, con
     const bool stable = late_growth <= cfg.growth_limit && ok_ratio >= cfg.min_success;
     const bool sustainable = stable && p99 <= sla && timeout_ratio <= cfg.max_timeout;
     const auto& s = scheduler.stats();
+    if (s.shed_early!=shed || overloaded!=s.rejected_overload ||
+        s.expired_queued+s.expired_running!=timeout || ok+timeout+shed+invalid+overloaded!=trace.size())
+        throw std::logic_error("terminal status accounting mismatch");
     output << treatment.cost.arch << ',' << scenario_names[scenario] << ',' << treatment.name << ',' << sla << ','
            << rate << ',' << round << ',' << trace.size() << ',' << cfg.duration << ',' << us(stop-start)
            << ',' << trace.size()/(cfg.duration/1e6) << ',' << ok << ',' << ok/(us(stop-start)/1e6)
@@ -344,6 +363,12 @@ void run(CpuWorkers& workers, GpuBackend& gpu, ReverseSplitBackend* reverse, con
         }
         output << ',' << (var ? cov/var : 0.0);
     }
+    if (extended) {
+        output << ',' << opts.early_shed << ',' << opts.slack_routing << ',' << opts.shed_cpu_factor
+               << ',' << shed << ',' << overloaded << ',' << s.expired_queued << ',' << s.expired_running
+               << ',' << double(ok)/trace.size() << ',' << double(shed)/trace.size() << ',';
+        if (ok) output << cpu_ns/1000.0/ok;
+    }
     if (route_counts) {
         output << ',' << s.cpu_requests << ',' << (s.gpu_requests-s.reverse_requests) << ',' << s.reverse_requests;
         // Attribute by planned arrival, after stopping the measurement. Use
@@ -353,10 +378,11 @@ void run(CpuWorkers& workers, GpuBackend& gpu, ReverseSplitBackend* reverse, con
             std::size_t i = 0;
             for (double until : {low, cfg.duration-low, double(cfg.duration)}) {
                 const auto first = i;
-                std::size_t success = 0, expired = 0, sent = 0, offloaded = 0, late = 0;
+                std::size_t success = 0, expired = 0, sent = 0, offloaded = 0, late = 0, pruned = 0;
                 while (i < trace.size() && trace[i].count() < until) {
                     const auto& sample = samples[i++];
                     success += sample.status == CompletionStatus::success;
+                    pruned += sample.status == CompletionStatus::shed_early;
                     expired += sample.status == CompletionStatus::timed_out;
                     if (sample.dispatched != Clock::time_point{}) {
                         ++sent;
@@ -366,9 +392,10 @@ void run(CpuWorkers& workers, GpuBackend& gpu, ReverseSplitBackend* reverse, con
                 }
                 output << ',' << (i-first) << ',' << success << ',' << expired << ',' << sent
                        << ',' << offloaded << ',' << late;
+                if (extended) output << ',' << pruned;
             }
         } else {
-            for (int i=0; i<18; ++i) output << ',';
+            for (int i=0; i<(extended?21:18); ++i) output << ',';
         }
     }
     output << '\n';
@@ -382,6 +409,7 @@ int main(int argc, char** argv) {
             std::cout << "Options: --config FILE --model FILE [--reuse-model FILE | --cupqc-model FILE | --reverse-model FILE] --output CSV --trace CSV\n"
                          "         --group X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024\n"
                          "         --core-budget 2|4|8 --scenario Steady|Burst|Load-Shift\n"
+                         "         --early-shed --slack-routing [--hol-pairs for six rotating FIFO/guarded treatments]\n"
                          "         --adaptive (requires --reverse-model, adds dual-direction scheduling)\n"
                          "         --ablation | --system-stack [--warm-us N] (requires --cupqc-model and four cores, seven paired rounds)\n";
             return 0;
@@ -391,10 +419,14 @@ int main(int argc, char** argv) {
         std::optional<Group> selected_group;
         std::optional<unsigned> selected_scenario;
         bool system_stack = false, ablation = false, adaptive = false;
+        bool early=false, slack=false, pairs=false;
         unsigned warm_us = 0;
         unsigned core_budget = 4;
         for (int i=1; i<argc; ++i) {
             const std::string arg = argv[i];
+            if (arg=="--early-shed") { early=true; continue; }
+            if (arg=="--slack-routing") { slack=true; continue; }
+            if (arg=="--hol-pairs") { pairs=early=slack=adaptive=true; continue; }
             if (arg=="--adaptive") { adaptive = true; continue; }
             if (arg=="--ablation") { ablation = system_stack = true; continue; }
             if (arg=="--system-stack") {
@@ -434,7 +466,10 @@ int main(int argc, char** argv) {
         const auto group = selected_group.value_or(Group::x25519_mlkem768);
         // Preserve the historical CSV schema when using the original options.
         const bool record_group = selected_group.has_value() || reuse_path.has_value() || cupqc_path.has_value();
-        const auto cfg = load_config(config, group);
+        auto cfg = load_config(config, group);
+        cfg.scheduler.early_shed |= early;
+        cfg.scheduler.slack_routing |= slack;
+        const bool extended = cfg.scheduler.early_shed || cfg.scheduler.slack_routing;
         if (warm_us && warm_us / cfg.sample_interval < 8) throw std::invalid_argument("warmup too short");
         const auto model = CostModel::load(model_path.value_or(HYKEM_COST_MODEL));
         std::optional<CostModel> reverse_model;
@@ -476,6 +511,15 @@ int main(int argc, char** argv) {
                 };
                 if (adaptive) trials.push_back({sla_hybrid, "adaptive_hybrid", model, GpuImplementation::cuda_v2,
                                                 false, 0, false, &*reverse_model});
+                if (pairs) {
+                    auto cpu_shed = baseline;
+                    auto rev = trials[2], both = trials[3];
+                    cpu_shed.name = "cpu_early";
+                    rev.name = "reverse_slack";
+                    both.name = "adaptive_slack";
+                    trials[0].fifo_control = trials[2].fifo_control = trials[3].fifo_control = true;
+                    return {trials[0],cpu_shed,trials[2],rev,trials[3],both};
+                }
                 return trials;
             }
             if (ablation) {
@@ -555,11 +599,15 @@ int main(int argc, char** argv) {
         if (record_group) output << ",group";
         if (cupqc_model || reverse_model) output << ",cpu_affinity";
         if (warm_us) output << ",last_quarter_slope_per_s";
+        if (extended) output << ",early_shed,slack_routing,shed_cpu_factor,shed_early,rejected_overload,"
+                                "expired_queued,expired_running,on_time_ratio,shed_ratio,cpu_us_per_success";
         if (adaptive) {
             output << ",cpu_requests,forward_requests,reverse_requests";
-            for (auto phase : {"low1", "high", "low2"})
+            for (auto phase : {"low1", "high", "low2"}) {
                 for (auto field : {"arrivals", "success", "timeout", "dispatched", "gpu", "inside_reserve"})
                     output << ',' << phase << '_' << field;
+                if (extended) output << ',' << phase << "_shed";
+            }
         }
         output << '\n';
         if (trace_file.is_open()) {
@@ -596,6 +644,7 @@ int main(int argc, char** argv) {
                                 (treatment.implementation == GpuImplementation::cupqc_async ? *cupqc : gpu);
                             run(workers,backend,reverse ? &*reverse : nullptr,treatment,cfg,keys,trace,scenario,rate,sla,round,output,
                                 trace_file.is_open() ? &trace_file : nullptr,record_group,cupqc_model.has_value() || reverse_model.has_value(),warm_us!=0,adaptive);
+                            if (extended) output.flush();
                         }
                     }
                 }

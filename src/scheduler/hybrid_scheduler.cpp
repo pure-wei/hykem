@@ -1,6 +1,8 @@
 #include "hykem/scheduler.hpp"
 #include "hykem/reverse_split.hpp"
 
+#include <openssl/crypto.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -198,6 +200,15 @@ struct HybridScheduler::State {
             cfg.fixed_batch == 0 || !std::isfinite(cfg.gpu_contention_weight) || cfg.gpu_contention_weight < 0) {
             throw std::invalid_argument("invalid scheduler policy options");
         }
+        if (!std::isfinite(cfg.shed_cpu_factor) || cfg.shed_cpu_factor <= 0 ||
+            cfg.shed_cpu_factor > 1'000 || (fixed_queue() && (cfg.early_shed || cfg.slack_routing)))
+            throw std::invalid_argument("invalid shedding or slack policy");
+        if (cfg.early_shed) {
+            const auto threshold = cfg.shed_cpu_factor * cpu_cost(model.covering(1));
+            // Bound duration conversion even for a malformed, very large cost.
+            shed_margin = std::chrono::ceil<SchedulerClock::duration>(
+                std::chrono::duration<double, std::micro>(std::min(threshold, double(cfg.p99_sla_us)+1)));
+        }
         model.covering(cfg.fixed_batch);
         model.covering(cfg.cpu_batch);
         model.covering(cfg.min_gpu_batch);
@@ -244,8 +255,29 @@ struct HybridScheduler::State {
 
     using Publications = std::vector<std::pair<Callback, ScheduledResult>>;
 
+    void wipe_discard(Job& job) const {
+        if (job.share.empty()) return;
+        OPENSSL_cleanse(job.share.data(), job.share.size());
+        if (cfg.verify_discard && std::any_of(job.share.begin(), job.share.end(),
+                                              [](auto byte) { return byte != 0; }))
+            throw std::logic_error("discarded peer buffer was not cleansed");
+    }
+
     void emit(Job& job, CompletionStatus status, SchedulerTime now, std::optional<GpuRequest> token = {}, bool reversed = false) {
-        if (status != CompletionStatus::success) job.result.reset();
+        if (status != CompletionStatus::success) {
+            job.result.reset();
+            job.ecdhe_secret = SecretBytes();
+            job.kem.reset();
+            // Clear the owned peer buffer before publishing any rejection.
+            wipe_discard(job);
+            accounting.discarded_bytes += job.share.size();
+            if (status == CompletionStatus::shed_early) ++accounting.shed_early;
+            if (status == CompletionStatus::overloaded) ++accounting.rejected_overload;
+            if (status == CompletionStatus::timed_out) {
+                if (job.dispatched == SchedulerTime{}) ++accounting.expired_queued;
+                else ++accounting.expired_running;
+            }
+        }
         ScheduledResult result{job.id, status, job.planned, job.accepted, job.dispatched, now, token,
                                std::move(job.result), reversed};
         if (signal) publications.emplace_back(std::move(job.callback), std::move(result));
@@ -269,10 +301,10 @@ struct HybridScheduler::State {
 
     using Pending = std::deque<std::unique_ptr<Job>>;
 
-    bool track_pending_expiry() const { return cpu_only && !signal; }
+    bool track_pending_expiry() const { return !signal && (cpu_only || cfg.early_shed); }
 
     void track_pending_deadline(const Job& job) {
-        expiry_scan_at = std::min(expiry_scan_at, job.planned + Microseconds(cfg.p99_sla_us));
+        expiry_scan_at = std::min(expiry_scan_at, job.planned + Microseconds(cfg.p99_sla_us) - shed_margin);
     }
 
     auto lock_ingress() const {
@@ -379,8 +411,8 @@ struct HybridScheduler::State {
         post(flight, false);
     }
 
-    void gpu_submit(unsigned count, bool reversed = false) {
-        auto flight = take(queue, count);
+    void gpu_submit(unsigned count, bool reversed = false, Pending* selected = nullptr) {
+        auto flight = take(selected ? *selected : queue, count);
         flight->reversed = reversed;
         const auto& definition = spec(gpu_group());
         const auto width = reversed ? x25519_bytes : definition.kem_public_bytes;
@@ -540,6 +572,62 @@ struct HybridScheduler::State {
         return count;
     }
 
+    // Keep CPU order intact. For each bucket, walk back from the newest
+    // submissions, checking the soft deadline of *each* eligible request.
+    // No key bytes enter route selection. Splits share the same two slots.
+    bool dispatch_slack() {
+        if (!gpu_available() || queue.size() < cfg.min_gpu_batch) return false;
+        const auto now = SchedulerClock::now();
+        const auto active = active_gpu();
+        const auto group = gpu_group();
+        const auto width = spec(group).client_share_bytes;
+        double best_rate = 0;
+        bool reversed = false;
+        candidate.clear();
+        const auto consider = [&](const CostModel& costs, const SchedulerOptions& options, bool rev) {
+            const double reserve = std::max(cpu_cost(costs.covering(options.cpu_batch)),
+                                            double(options.gpu_reserve_us));
+            unsigned previous = 0;
+            for (const auto& b : costs.batches) {
+                const auto lower = std::max(previous+1, options.min_gpu_batch);
+                previous = b.batch;
+                if (lower > b.batch) continue;
+                if (lower > queue.size()) break;
+                const double finish = gpu_cost(b) * (1 + options.gpu_contention_weight * active);
+                if (b.batch / finish <= best_rate || reserve + finish > planning_sla) continue;
+                eligible.clear();
+                double remaining = planning_sla;
+                for (auto i = queue.size(); i && eligible.size() < b.batch; ) {
+                    const auto& job = *queue[--i];
+                    if (job.group != group || job.share.size() != width) continue;
+                    const double left = planning_sla - elapsed(now, job.planned);
+                    if (left < reserve + finish) continue;
+                    eligible.push_back(i);
+                    remaining = std::min(remaining, left);
+                }
+                const auto n = static_cast<unsigned>(eligible.size());
+                if (n < lower || n / finish <= best_rate) continue;
+                // Preserve V10's CPU alternative and contention comparison.
+                if (choose_gpu_batch(costs, options, n, remaining, cpu_active, active) != n) continue;
+                candidate = eligible;
+                reversed = rev;
+                best_rate = n / finish;
+            }
+        };
+        if (gpu) consider(model, cfg, false);
+        if (routes) consider(routes->reverse_cost, reverse_cfg, true);
+        else if (reverse) consider(model, cfg, true);
+        if (candidate.empty()) return false;
+        Pending selected;
+        // Indices descend, so removing a newer item preserves all older indices.
+        for (auto i : candidate) {
+            selected.push_front(std::move(queue[i]));
+            queue.erase(queue.begin()+i);
+        }
+        gpu_submit(static_cast<unsigned>(selected.size()), reversed, &selected);
+        return true;
+    }
+
     bool dispatch_cpu() {
         if (cpu_active >= cpu_capacity()) return false;
         cpu_submit(queue);
@@ -553,6 +641,7 @@ struct HybridScheduler::State {
         }
         if (queue.empty()) return false;
         if (cpu_only) return dispatch_cpu();
+        if (cfg.slack_routing) return dispatch_slack() || dispatch_cpu();
         const auto age = elapsed(SchedulerClock::now(), queue.front()->planned);
         const auto remaining = planning_sla - age;
         if (reverse && !routes && !fixed_queue()) {
@@ -631,6 +720,9 @@ struct HybridScheduler::State {
     std::optional<AdaptiveRoutes> routes;
     SchedulerOptions reverse_cfg;
     const std::shared_ptr<WorkSignal> signal;
+    SchedulerClock::duration shed_margin{};
+    std::vector<std::size_t> candidate, eligible;
+    std::size_t ingress_rejected = 0, ingress_discarded = 0;
     unsigned planning_sla = 0;
     bool cpu_only = false;
     // A lower bound on the next deadline in the coordinator-owned CPU queue.
@@ -685,6 +777,9 @@ RequestId HybridScheduler::submit(Group group, Bytes share, SchedulerTime planne
     const auto id = job->id;
     if (s.signal) {
         if (s.pending_count.load(std::memory_order_relaxed) >= s.cfg.max_queued) {
+            ++s.ingress_rejected;
+            s.wipe_discard(*job);
+            s.ingress_discarded += job->share.size();
             guard.unlock();
             job->callback({id, CompletionStatus::overloaded, planned, now, {}, now, {}, {}});
             return id;
@@ -731,17 +826,21 @@ bool HybridScheduler::poll() {
     auto guard = s.lock();
     s.accept_inbox();
     bool progress = s.reap();
-    const auto now = SchedulerClock::now();
-    const bool track_expiry = s.track_pending_expiry();
-    if (!track_expiry || now >= s.expiry_scan_at) {
+    const auto prune = [&] {
+        const auto now = SchedulerClock::now();
+        const bool track_expiry = s.track_pending_expiry();
+        if (track_expiry && now < s.expiry_scan_at) return;
         s.expiry_scan_at = SchedulerTime::max();
         const auto expire = [&](auto& items) {
             for (auto it = items.begin(); it != items.end();) {
-                if ((*it)->cancelled || now - (*it)->planned > Microseconds(s.cfg.p99_sla_us)) {
+                const auto remaining = Microseconds(s.cfg.p99_sla_us) - (now - (*it)->planned);
+                if ((*it)->cancelled || remaining < s.shed_margin) {
                     auto job = std::move(*it);
                     it = items.erase(it);
                     s.dequeued(1);
-                    s.emit(*job, s.terminal(*job, now), now);
+                    const auto status = !job->cancelled && remaining >= SchedulerClock::duration::zero()
+                        ? CompletionStatus::shed_early : s.terminal(*job, now);
+                    s.emit(*job, status, now);
                     progress = true;
                 } else {
                     if (track_expiry) s.track_pending_deadline(**it);
@@ -751,10 +850,16 @@ bool HybridScheduler::poll() {
         };
         expire(s.queue);
         expire(s.cpu_fallback);
-    }
+    };
+    prune();
     // Limit each turn so future arrivals are observed even with deep queues.
     const auto budget = s.workers.size() + s.flights.size();
-    for (std::size_t i = 0; i < budget && s.dispatch(); ++i) progress = true;
+    for (std::size_t i = 0; i < budget; ++i) {
+        // A previous CUDA submission in this turn may have used up the head's slack.
+        if (i && s.cfg.early_shed) prune();
+        if (!s.dispatch()) break;
+        progress = true;
+    }
     if (s.signal) {
         auto ready = std::move(s.publications);
         guard.unlock();
@@ -787,6 +892,8 @@ SchedulerStats HybridScheduler::stats() const {
     auto stats = state_->accounting;
     auto input = state_->lock_ingress();
     stats.peak_queue = std::max(stats.peak_queue, state_->ingress_peak);
+    stats.rejected_overload += state_->ingress_rejected;
+    stats.discarded_bytes += state_->ingress_discarded;
     return stats;
 }
 
@@ -800,8 +907,8 @@ SchedulerTime HybridScheduler::next_wake() const {
         if (!s.inbox.empty()) return SchedulerClock::now();
     }
     auto wake = SchedulerTime::max();
-    for (const auto& job : s.queue) wake = std::min(wake, job->planned + Microseconds(s.cfg.p99_sla_us));
-    for (const auto& job : s.cpu_fallback) wake = std::min(wake, job->planned + Microseconds(s.cfg.p99_sla_us));
+    for (const auto& job : s.queue) wake = std::min(wake, job->planned + Microseconds(s.cfg.p99_sla_us) - s.shed_margin);
+    for (const auto& job : s.cpu_fallback) wake = std::min(wake, job->planned + Microseconds(s.cfg.p99_sla_us) - s.shed_margin);
     if (s.fixed_queue() && !s.queue.empty() && s.gpu_available()) {
         wake = std::min(wake, s.queue.front()->planned + Microseconds(s.cfg.max_wait_us));
     }

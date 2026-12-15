@@ -17,7 +17,7 @@ using SchedulerTime = SchedulerClock::time_point;
 using RequestId = std::uint64_t;
 
 enum class SchedulingPolicy { cpu_avx2_mt, fixed_batch_gpu, sla_hybrid, raw_cupqc_fixed };
-enum class CompletionStatus { success, timed_out, cancelled, overloaded, failed };
+enum class CompletionStatus { success, timed_out, cancelled, overloaded, failed, shed_early };
 
 struct BatchCost {
     unsigned batch;
@@ -49,6 +49,11 @@ struct SchedulerOptions {
     HybridOutput output = HybridOutput::prototype_key;
     bool fixed_eager = false; // overlap CPU with one eager batch in the ablation
     bool profile_routes = false;
+    // Hard completion deadline and soft GPU planning horizon are distinct.
+    bool early_shed = false;
+    bool slack_routing = false;
+    double shed_cpu_factor = 1.0; // multiples of the model's single-request CPU cost
+    bool verify_discard = false; // test only, inspect the buffer before releasing ownership
 };
 
 // Evaluate the production SLA cost policy on public state. The caller passes
@@ -80,6 +85,8 @@ struct SchedulerStats {
     std::array<std::size_t, 7> eligible{};
     std::size_t short_prefix = 0, deadline_limited = 0, busy = 0, cost_limited = 0;
     double wait_sum_us = 0;
+    std::size_t shed_early = 0, rejected_overload = 0;
+    std::size_t expired_queued = 0, expired_running = 0, discarded_bytes = 0;
 };
 
 // By default the CpuWorkers coordinator owns submissions and callbacks.

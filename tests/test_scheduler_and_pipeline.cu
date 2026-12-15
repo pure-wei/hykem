@@ -61,6 +61,71 @@ SchedulerOptions options(SchedulingPolicy policy) {
     return {policy, 1'000'000, 0, 4, 4, 4, 1, 512, 2, 10, .2};
 }
 
+void check_shedding(CpuWorkers& workers, GpuBackend& gpu, const Bytes& share) {
+    using namespace std::chrono_literals;
+    for (bool cooperative : {false,true}) {
+        auto cfg = options(SchedulingPolicy::cpu_avx2_mt);
+        cfg.cooperative = cooperative;
+        cfg.early_shed = true;
+        cfg.verify_discard = true;
+        cfg.max_queued = 66;
+        auto costs = model();
+        costs.batches.front().cpu_p95_us = 150000;
+        HybridScheduler scheduler(workers,nullptr,costs,cfg);
+        std::set<RequestId> seen;
+        const auto enqueue = [&](SchedulerTime t, CompletionStatus expected) {
+            scheduler.submit(gpu.group(),share,t,[&,expected](ScheduledResult r) {
+                require(seen.insert(r.id).second && r.status==expected && !r.token && !r.result &&
+                        r.dispatched==SchedulerTime{}, "shed status, secret or duplicate callback");
+            });
+        };
+        for (unsigned i=0; i<64; ++i) enqueue(Clock::now()-900ms,CompletionStatus::shed_early);
+        enqueue(Clock::now()-2s,CompletionStatus::timed_out);
+        enqueue(Clock::now(),CompletionStatus::cancelled);
+        require(scheduler.cancel(66),"backlog cancellation");
+        enqueue(Clock::now(),CompletionStatus::overloaded);
+        scheduler.drain();
+        const auto s=scheduler.stats();
+        require(!scheduler.outstanding() && !scheduler.queued() && seen.size()==67 &&
+                s.shed_early==64 && s.rejected_overload==1 && s.expired_queued==1 &&
+                !s.expired_running && !s.cpu_requests && !s.gpu_requests &&
+                s.discarded_bytes==67*share.size(),"discard cleanup or shedding counters");
+    }
+}
+
+void check_slack(CpuWorkers& workers, GpuBackend& gpu, const Bytes& share) {
+    using namespace std::chrono_literals;
+    auto costs=model();
+    auto cfg=options(SchedulingPolicy::sla_hybrid);
+    cfg.early_shed=cfg.slack_routing=true;
+    cfg.gpu_reserve_us=200000;
+    cfg.cpu_batch=16;
+    ReverseSplitBackend reverse(costs.buckets());
+    for (bool adaptive : {false,true}) {
+        std::optional<AdaptiveRoutes> routes;
+        if (adaptive) routes=AdaptiveRoutes{costs,48,cfg.gpu_reserve_us};
+        auto forward=costs;
+        if (adaptive) for (auto& b : forward.batches) b.gpu_p95_us=5000;
+        HybridScheduler scheduler(workers,&gpu,forward,cfg,adaptive?&reverse:nullptr,routes);
+        unsigned done=0;
+        // Tight entries before and inside a feasible batch. Neither may go to the GPU.
+        for (unsigned i=0;i<66;++i) {
+            const bool tight=i==0 || i==32;
+            scheduler.submit(gpu.group(),share,Clock::now()-(tight?900ms:0ms),[&,tight](ScheduledResult r){
+                require(r.status==CompletionStatus::success && r.result && r.token.has_value()!=tight &&
+                        r.reversed==(adaptive && !tight),"slack routing mixed a stale job into a fresh batch");
+                if (r.token) require(adaptive ? reverse.cleanup_ready(*r.token) : gpu.slot_is_clean(*r.token),
+                                     "slack flight published before cleanup");
+                ++done;
+            });
+        }
+        scheduler.drain();
+        const auto s=scheduler.stats();
+        require(done==66 && s.gpu_requests==64 && s.cpu_requests==2 && s.gpu_batches==1 &&
+                !scheduler.outstanding() && !scheduler.queued(),"slack batch lost requests");
+    }
+}
+
 void check_adaptive(CpuWorkers& workers, GpuBackend& gpu) {
     auto cfg = options(SchedulingPolicy::sla_hybrid);
     cfg.cpu_batch = 16;
@@ -231,6 +296,7 @@ void check_rejected_batch(CpuWorkers& workers, GpuBackend& gpu, const Bytes& sha
 void check_timeout_and_fallback(CpuWorkers& workers, GpuBackend& gpu, const Bytes& share) {
     const auto group = gpu.group();
     auto opts = options(SchedulingPolicy::fixed_batch_gpu);
+    opts.verify_discard = true;
     opts.p99_sla_us = 50'000;
     HybridScheduler scheduler(workers,&gpu,model(),opts);
     std::vector<ScheduledResult> results;
@@ -241,7 +307,9 @@ void check_timeout_and_fallback(CpuWorkers& workers, GpuBackend& gpu, const Byte
     require(scheduler.stats().gpu_requests==1, "in-flight timeout fixture did not admit GPU work");
     std::this_thread::sleep_for(std::chrono::microseconds(2*opts.p99_sla_us));
     scheduler.drain();
-    require(results.size()==2, "missing timeout completions");
+    require(results.size()==2 && scheduler.stats().expired_running==1 &&
+            scheduler.stats().expired_queued==1 && scheduler.stats().discarded_bytes==2*share.size(),
+            "missing timeout completions or cleanup");
     for (const auto& r : results) {
         require(r.status==CompletionStatus::timed_out && !r.result, "timed out secret escaped");
         if (r.token) require(gpu.slot_is_clean(*r.token), "timed out slot leaked data");
@@ -411,7 +479,11 @@ int main(int argc, char** argv) {
             const auto ek = decode_share(group, ShareRole::client, public_key.share).kem;
             check_gpu_tokens(gpu, ek);
             check_pipeline(workers, gpu);
-            if (group == Group::x25519_mlkem768) check_adaptive(workers,gpu);
+            if (group == Group::x25519_mlkem768) {
+                check_adaptive(workers,gpu);
+                check_shedding(workers,gpu,public_key.share);
+                check_slack(workers,gpu,public_key.share);
+            }
             check_group_batches(workers, gpu);
             check_rejected_batch(workers, gpu, public_key.share);
             check_timeout_and_fallback(workers, gpu, public_key.share);
