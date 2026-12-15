@@ -288,3 +288,7 @@ python3 scripts/run_arch_suite.py --arch sm_120 --cpus 0,2,4,6 --cuda-architectu
 ## 2026-12-15 · 补充对照
 
 追加每轮 10 s 的队列诊断，单独报告末四分之一的积压斜率。原有通过判据不变。V10 仅复跑 CTest 中的快速时序检查，未把历史正式时序结果当作新增代码的审计。 [V10 方法与数据](v10_sm89_report.md)
+
+### 2026-12-16 · V11 补充
+
+核预算扩展到单核。双核 Burst 反向相对同发压普通 CPU 节省 16.8% 核时，短窗仍需长窗复核。 [原始 CSV](v11_sm89/budget_Burst_2c.csv) · [V11 方法与区间](v11_sm89_report.md)

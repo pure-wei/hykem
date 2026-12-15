@@ -83,3 +83,7 @@ BlockingSync 用于提交之后的等待。Eager 和 Graph 的 ECDHE 先于 wait
 ## 2026-12-15 · 补充对照
 
 在保留正向 cuda_v2 的条件下，将 CPU X25519 换成八路 IFMA。B=64 对相同 IFMA 全 CPU 路径的配对 p50 加速为 1.117×，95% 区间为 1.087–1.133×。 [V10 方法与数据](v10_sm89_report.md)
+
+### 2026-12-16 · V11 补充
+
+保留正向融合核，追加反向核空闲与预热配对。低频慢批可复现，仍无法排除驱动提交的影响。 [原始 CSV](v11_sm89/warm1024/jitter_samples.csv) · [V11 方法与区间](v11_sm89_report.md)

@@ -232,3 +232,7 @@ python3 scripts/run_arch_suite.py --arch sm_120 --cpus 0,2,4,6 --cuda-architectu
 ## 2026-12-15 · 补充对照
 
 A/B 新增串行 Eager、异步 Eager、单槽 Graph、双槽 Graph 和 SLA 逐级对照。128 并发下，双槽相对单槽 Graph 的两组握手吞吐区间均覆盖 1。 [V10 方法与数据](v10_sm89_report.md)
+
+### 2026-12-16 · V11 补充
+
+单核 128/512 并发下各 GPU 策略的卸载中位份额为零，保留同 Provider CPU 和原生握手对照。 [原始 CSV](v11_sm89/tls_1c.csv) · [V11 方法与区间](v11_sm89_report.md)

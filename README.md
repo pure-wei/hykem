@@ -1,6 +1,25 @@
-# HyKEM V9
+# HyKEM V11
 
-HyKEM 是面向单机 x86-64 CPU 与 NVIDIA GPU 的 TLS 1.3 混合密钥协商实验原型。主线支持纯 CPU、CPU ECDHE + GPU ML-KEM，以及 Group A 的 GPU X25519 + CPU ML-KEM。每个调度器实例配置一种 GPU 拆分方向，再依据负载和 SLA 选择该方向或纯 CPU。论文复现从冻结配置、正确性门禁、原始样本到 Fig 1–6 均可追溯。 [V9 实测报告](results/v9_sm89_report.md) · [论文数据总表](results/PAPER_SUMMARY_SM89.md) · [开发日志](results/kernel_ledger.md)
+HyKEM 是面向单机 x86-64 CPU 与 NVIDIA GPU 的 TLS 1.3 混合密钥协商实验原型。三组均支持纯 CPU 和正向拆分（CPU ECDHE + GPU ML-KEM）。Group A 还支持反向拆分（GPU X25519 + CPU ML-KEM）、双向自适应调度和可选 Intel IFMA 八路 CPU 对照。
+
+[V11 报告](results/v11_sm89_report.md) · [原始数据与复现命令](results/v11_sm89/README.md) · [V10 对照实验](results/v10_sm89_report.md) · [论文数据总表](results/PAPER_SUMMARY_SM89.md) · [开发日志](results/kernel_ledger.md)
+
+## V11 实测边界
+
+以下结论限定在 Ryzen 7 9700X、RTX 4070 Ti SUPER、WSL2 和 Group A。各指标来自同轮对照。
+
+- **过载。** 开放到达默认保留 FIFO。可通过 `--early-shed` 剪去余量不足的请求，`--slack-routing` 为 GPU 选择有足够预算的同组请求。四核 10 s Load-Shift 72k/s 下，同时开启两项后，自适应按期吞吐从 16.90k/s 增至 70.11k/s，配对 4.155× [4.137, 4.184]。按期率为 97.33%，七轮均未达到 99% 门槛。Steady 和 Burst 没有同等提升。[长窗实验](results/v11_sm89/hol_summary.csv)
+- **核预算。** 在各核数内部，五路均达标且逐轮吞吐匹配时，Burst 反向拆分相对普通 CPU 的每有效请求核时在 1、2、4 核下分别节省 12.1%、16.8%、17.8%。同档 MB8 节省更多。完整 TLS 没有稳定的 GPU 吞吐优势。[核时配对](results/v11_sm89/budget_common.csv) · [握手](results/v11_sm89/tls_summary.csv)
+- **测量稳定性。** B=128 反向核在空闲后出现低频慢批。固定额外预热 1,024 批后，强制空闲实验的七轮核均值为 319.0–326.4 µs。预热只用于稳态测量，默认闭合基准不新增开销。[诊断数据](results/v11_sm89/warm1024/jitter_rounds.csv)
+- **回归。** [默认构建 15/15](results/v11_sm89/default_ctest.log)，[cuPQC + IFMA 18/18](results/v11_sm89/final_ctest.log)。[ML-KEM 审计](results/v11_sm89/audit.md)和 [X25519 资源](results/v11_sm89/x25519_resources.csv)均未见栈和局部内存溢出。V11 未修改密码算术内核。
+
+按 [V10 依赖与构建说明](results/v10_sm89/README.md) 启用可选库，再按 [V11 复现实验](results/v11_sm89/README.md) 顺序执行。只核验归档 CSV 可在仓库根目录运行以下命令。
+
+```bash
+python3 scripts/report_v11.py --budget
+python3 scripts/diagnose_v11_jitter.py --summarize-only
+python3 scripts/diagnose_v11_jitter.py --directory results/v11_sm89/warm1024 --warmup-iters 1024 --summarize-only
+```
 
 ## 协议与运行路径
 
@@ -85,6 +104,8 @@ python scripts/run_arch_suite.py --arch sm_89 --cpus 0,2,4,6 --bootstrap \
 |---|---|---|
 | V1–V8 | [历史版本索引](results/PAPER_SUMMARY_SM89.md#按版本追溯) · [V8 完整归档](results/v8_sm89_report.md) | Fig 1–6 及下表所列 CSV |
 | V9 | [标量与 AVX2、五档闭合、开放到达与 TLS](results/v9_sm89_report.md) | [标量](results/exp_reverse_split/tier1_scalar_cpu.csv) · [闭合](results/exp_reverse_split/tier4_v2_closed_overlap.csv) · [开放](results/exp_reverse_split/tier4_v2_open_loop.csv) · [完整 TLS](results/exp_reverse_split/tier4_v3_tls_handshake.csv) |
+| V10 | [强 CPU、双向调度与独立 TLS 服务端](results/v10_sm89_report.md) | [实验目录](results/v10_sm89/README.md) · [配对区间](results/v10_sm89/paired.csv) |
+| V11 | [防队头阻塞、核预算与频率诊断](results/v11_sm89_report.md) | [数据字典](results/v11_sm89/README.md) · [保护策略](results/v11_sm89/hol_paired.csv) · [开放到达](results/v11_sm89/budget_limits.csv) · [完整 TLS](results/v11_sm89/tls_paired.csv) · [预热](results/v11_sm89/warm1024/jitter_paired.csv) |
 
 Fig 1–4 使用 V6 三组归档，Fig 5–6 使用 V8 配对归档，Fig 7–8 使用 V9 的 Group A 归档。各图提供矢量 PDF、高分辨率 PNG 与对应的 LaTeX 数表，LaTeX 导言区使用 `booktabs`。 [绘图程序](scripts/generate_paper_figures.py) · [论文数据总表](results/PAPER_SUMMARY_SM89.md)
 

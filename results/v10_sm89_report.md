@@ -183,3 +183,7 @@ Group A 使用相同证书、TLS_AES_256_GCM_SHA384、服务端异步 Provider �
 [统计程序](../scripts/report_v10.py) 核验 3,535 行正式记录，生成 505 个条件与路径组合和 3,242 项配对统计。论文宜分别引用强 CPU 基线、同发压成功吞吐、完整握手与调度失败边界。双向原语拆分的价值随 CPU 指令集、可并行的请求数、负载持续时间而变。不能把孤立闭合批量的加速倍数移用到完整握手，也不能从本次机制消融推论优于未实际运行的外部系统。
 
 附加兼容检查中，禁用可选 cuPQC 与 MB8 的[默认构建](v10_sm89/default_check.log)通过 15/15。启用两者的 `scheduler_and_pipeline` 与 `hybrid_ifma` 各连续[复跑五次](v10_sm89/repeat_check.log)通过。
+
+### 2026-12-16 · V11 补充
+
+四核长窗 Load-Shift 增加剪枝和余量保护，反向相对 FIFO 的有效吞吐比为 4.153×，仍未达标。 [原始 CSV](v11_sm89/hol_Load-Shift_72000.csv) · [V11 方法与区间](v11_sm89_report.md)

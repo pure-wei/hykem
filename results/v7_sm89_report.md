@@ -186,3 +186,7 @@ Medians over five interleaved rounds, including certificate, exporter and applic
 ## 2026-12-15 · 补充对照
 
 后续实验固定 cuPQC-PK 0.6.0 和四核，把同一后端的异步重叠、Graph、槽位数与动态回退分别控制。固定批异步对照只复现调度机制。 [V10 方法与数据](v10_sm89_report.md)
+
+### 2026-12-16 · V11 补充
+
+新增在线 MB8 强 CPU 对照。四核 Steady 反向七轮通过的最高格点低于 MB8，未重新比较 cuPQC。 [原始 CSV](v11_sm89/budget_Steady_4c.csv) · [V11 方法与区间](v11_sm89_report.md)
