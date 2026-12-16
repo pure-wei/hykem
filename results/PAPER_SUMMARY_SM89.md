@@ -192,3 +192,7 @@ V9 论文图表给出标量/AVX2 阶段画像、五档闭合对照、5 ms SLA �
 | 核时节省 | [双核 Burst](v11_sm89/budget_Burst_2c.csv) 匹配吞吐时反向比普通 CPU 节省 16.8% [15.4%, 17.2%]，MB8 节省 57.7% | 28k/s 短窗口，线程核时，非硬件周期 |
 | 完整握手 | [四核 512 并发](v11_sm89/tls_4c.csv) 反向卸载份额 24.22%，相对同 Provider 普通 CPU 吞吐比 0.980 [0.918, 1.041] | 含同机客户端，不能宣称 GPU 显著加速 |
 | 计时控制 | [独立空闲对照](v11_sm89/warm1024/jitter_samples.csv) 预热 1,024 批后 B=128 反向核七轮均值 319.0–326.4 µs | 只描述热态，未锁频，不追溯断言历史根因 |
+
+### 论文第 9 页数据对应关系
+
+[论文 PDF](../面向高并发服务的TLS%201.3混合密钥协商异构加速.pdf#page=9) 的表 7 对应 [hol_summary.csv](v11_sm89/hol_summary.csv) 中 Load-Shift 六路全窗统计。正文的高峰段另取 [hol_peak.csv](v11_sm89/hol_peak.csv)。表 8 对应 [budget_common.csv](v11_sm89/budget_common.csv) 中 Burst 的共同发压点。第 4.9 节的握手比值在 [tls_paired.csv](v11_sm89/tls_paired.csv) 中以同一异步提供器的 `cpu_avx2_mt` 为参考。第 4.2 节的预热对照使用 [1,024 批独立实验](v11_sm89/warm1024/jitter_paired.csv)，保留表 2 原测次。

@@ -2,7 +2,7 @@
 
 HyKEM 是面向单机 x86-64 CPU 与 NVIDIA GPU 的 TLS 1.3 混合密钥协商实验原型。三组均支持纯 CPU 和正向拆分（CPU ECDHE + GPU ML-KEM）。Group A 还支持反向拆分（GPU X25519 + CPU ML-KEM）、双向自适应调度和可选 Intel IFMA 八路 CPU 对照。
 
-[V11 报告](results/v11_sm89_report.md) · [原始数据与复现命令](results/v11_sm89/README.md) · [V10 对照实验](results/v10_sm89_report.md) · [论文数据总表](results/PAPER_SUMMARY_SM89.md) · [开发日志](results/kernel_ledger.md)
+[论文 Word](面向高并发服务的TLS%201.3混合密钥协商异构加速.docx) · [论文 PDF](面向高并发服务的TLS%201.3混合密钥协商异构加速.pdf) · [V11 报告](results/v11_sm89_report.md) · [原始数据与复现命令](results/v11_sm89/README.md) · [V10 对照实验](results/v10_sm89_report.md) · [论文数据总表](results/PAPER_SUMMARY_SM89.md) · [开发日志](results/kernel_ledger.md)
 
 ## V11 实测边界
 
